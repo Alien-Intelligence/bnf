@@ -1,6 +1,6 @@
 apiVersion: v2
 name: bnf-demo
-version: 0.21.6
+version: 0.21.7
 description: BnF Corpus Research — Alien Intelligence × BnF demo (Next.js app + ingest worker + BnF broker + Postgres)
 type: application
 # 0.9.0 — worker+broker hardening pass 2: pg-boss sliding-window fetch (the ~600/min
@@ -148,4 +148,7 @@ type: application
 # RECHERCHER_MODE in models/projects/schema.ts, and the mode is SessionPolicy.create's.
 # Also: note citation pills no longer remount on every streamed token, so they open
 # the source sheet while an agent turn runs.
-appVersion: "0.20.7"
+# 0.21.7 — app-only 0.20.8: the sign-in tagline reworded at the BnF's request (explore
+# the collections, build and query your own corpora). Worker (0.20.6) and broker
+# (0.20.2) unchanged.
+appVersion: "0.20.8"
