@@ -36,6 +36,7 @@ import {
 } from "./errors"
 import { acquireBnfMcp, reportBnfUpstreamRateLimit } from "./rate-limit"
 import type { BnfMcpToolName } from "./tools"
+import { readMcpToolResult, type McpResultShape, type McpToolOutcome } from "./tool-result"
 
 interface JsonRpcOk<T> {
   jsonrpc: typeof JSON_RPC_VERSION
@@ -48,39 +49,23 @@ interface JsonRpcErr {
   error: { code: number; message: string; data?: unknown }
 }
 
-/** Minimal MCP `tools/call` result shape (content blocks + error flag). */
+/** Minimal MCP `tools/call` result shape (content blocks, error flag, structured copy). */
 interface McpToolCallResult {
   content?: Array<{ type?: string; text?: string }>
   isError?: boolean
+  structuredContent?: unknown
 }
 
 /**
- * The BnF MCP's SOFT-failure envelope. The transport and the `tools/call` both
- * succeed and `isError` stays unset, but the tool's own payload reports the
- * upstream failure and carries no `data` key at all — e.g. a Gallica HTTP 500
- * when `start_record` runs past `total`:
- *
- *     { "success": false, "error": "HTTP 500", "status_code": 500,
- *       "context": "bnf_search_catalogue" }
+ * A successful BnF tool result, both wire shapes read alike (lib/mcp/tool-result.ts):
+ * `shape` names the one that answered, `data` is the payload (envelope `data` member, or the contract result object) and
+ * `root` the whole body, whose siblings (`pagination`, `executed_cql`, …) stay at the
+ * root in both shapes. Untyped on purpose: every caller parses what it reads.
  */
-interface McpFailureEnvelope {
-  success: false
-  // Declared optional AND unknown: only `success` is verified at runtime, so the
-  // reader must re-check these before use.
-  error?: unknown
-  status_code?: unknown
-  context?: unknown
-  // Present when the MCP VALIDATED the query and declined to send it — each
-  // entry names one thing to fix. No upstream call happened.
-  problems?: unknown
-}
-
-function isFailureEnvelope(payload: unknown): payload is McpFailureEnvelope {
-  return (
-    typeof payload === "object" &&
-    payload !== null &&
-    (payload as { success?: unknown }).success === false
-  )
+export interface BnfToolResult {
+  shape: McpResultShape
+  data: unknown
+  root: Readonly<Record<string, unknown>>
 }
 
 /** `Retry-After` (delta-seconds form) → milliseconds, or undefined. */
@@ -91,35 +76,38 @@ function retryAfterMs(header: string | null): number | undefined {
 }
 
 /**
- * Build the error for a soft failure, mapping the upstream status onto the same
- * taxonomy a transport-level failure produces.
+ * Build the error for a failed tool outcome, mapping the upstream status onto the
+ * same taxonomy a transport-level failure produces. Both shapes arrive here: the
+ * old soft envelope (`isError` unset) and the contract's `isError` + `error` object
+ * carry the same `status_code` / `problems`.
  *
- * The envelope is the ONLY signal that an upstream 401/429 happened — the
- * transport returned 200 — so a bare `BnfMcpError` would make a terminal auth
- * failure indistinguishable from a transient one to any `instanceof` check.
+ * The status is the ONLY signal that an upstream 401/429 happened — the transport
+ * returned 200 — so a bare `BnfMcpError` would make a terminal auth failure
+ * indistinguishable from a transient one to any `instanceof` check. The contract's
+ * 429 message ("Rate limited") no longer contains "HTTP 429", so the status code is
+ * what is read, never the text.
  *
  * 404 is deliberately NOT mapped: `BnfMcpNotFoundError` means "ARK not found on
  * resolve" everywhere else in the codebase, and `retry.ts` treats it as
  * terminal. A 404 from a SEARCH tool is a different thing (routing / upstream
  * fault), so it stays a generic error rather than borrowing resolve semantics.
  */
-function softFailureError(envelope: McpFailureEnvelope, toolName: BnfMcpToolName): BnfMcpError {
-  const status = typeof envelope.status_code === "number" ? envelope.status_code : undefined
+function failureError(outcome: Extract<McpToolOutcome, { kind: "failed" }>, toolName: BnfMcpToolName): BnfMcpError {
+  const status = outcome.statusCode ?? undefined
   const detail =
-    typeof envelope.error === "string" && envelope.error.length > 0
-      ? envelope.error
-      : status !== undefined
-        ? `HTTP ${status}`
-        : "tool reported failure"
+    outcome.shape === "text"
+      ? outcome.message.slice(0, MCP_DIAGNOSTIC_EXCERPT_CHARS)
+      : outcome.message.length > 0
+        ? outcome.message
+        : status !== undefined
+          ? `HTTP ${status}`
+          : "tool reported failure"
   const message = `MCP ${toolName}: ${detail}`
 
   // A refusal carries `problems` and no status: the query never left the MCP.
   // Surfaced as its own type so the caller can hand the agent something it can
   // act on, rather than a generic "search failed".
-  const problems = Array.isArray(envelope.problems)
-    ? envelope.problems.filter((p): p is string => typeof p === "string")
-    : []
-  if (problems.length > 0) return new BnfMcpQueryRefusedError(message, problems)
+  if (outcome.problems.length > 0) return new BnfMcpQueryRefusedError(message, [...outcome.problems])
 
   if (status === 401 || status === 403) return new BnfMcpAuthError(message)
   if (status === 429) return new BnfMcpRateLimitError(message)
@@ -149,25 +137,27 @@ function parseJson(text: string, what: string): unknown {
 }
 
 /**
- * Call one BnF MCP tool and return its parsed JSON payload.
+ * Call one BnF MCP tool and return its payload, whichever wire shape the server
+ * answers (old `{success, data}` envelope or the SDS-1244 contract object).
  *
  * The BnF search tools return their payload as a single `{type:"text"}` content
  * block whose text is a `json.dumps` string (response_format defaults to
- * "json"), so we parse that text as `T`. Throws BnfMcpAuthError on 401/403 and
- * BnfMcpError on any transport / tool-level error, so the caller can coerce it
- * into a structured tool result the agent can react to.
+ * "json"). Throws BnfMcpAuthError on 401/403 and BnfMcpError on any transport /
+ * tool-level error, so the caller can coerce it into a structured tool result
+ * the agent can react to.
  *
- * "Tool-level error" includes the `{ success: false }` soft failure: a resolved
- * `T` is therefore always a payload the tool itself considers successful, and
- * callers may reach into it without re-checking.
+ * "Tool-level error" includes both failure forms — the `isError` result and the
+ * `{ success: false }` soft failure — so a resolved result is always one the
+ * tool itself considers successful. Its shape is not asserted here: callers
+ * parse `data` / `root` with their own schema.
  */
-export async function callBnfTool<T>(
+export async function callBnfTool(
   url: string,
   token: string,
   toolName: BnfMcpToolName,
   args: Record<string, unknown>,
   signal?: AbortSignal,
-): Promise<T> {
+): Promise<BnfToolResult> {
   // Enforcement point (a) of the app-side BnF rate limiter (lib/mcp/rate-limit.ts):
   // take this call's grant BEFORE anything leaves the process. A shed call is a
   // typed, non-retryable-right-now failure the caller coerces into a structured
@@ -241,29 +231,25 @@ export async function callBnfTool<T>(
   }
 
   const result = envelope.result
-  if (result.isError) {
-    const text = result.content?.find((c) => typeof c.text === "string")?.text ?? "tool error"
-    throw new BnfMcpError(`MCP ${toolName}: ${text.slice(0, MCP_DIAGNOSTIC_EXCERPT_CHARS)}`)
-  }
+  const outcome = readMcpToolResult({
+    isError: result.isError,
+    text: result.content?.find((c) => c.type === "text" && typeof c.text === "string")?.text,
+    structuredContent: result.structuredContent,
+  })
 
-  const textBlock = result.content?.find((c) => c.type === "text" && typeof c.text === "string")
-  if (!textBlock?.text) {
-    throw new BnfMcpError(`MCP ${toolName}: no text content in result`)
-  }
+  if (outcome.kind === "malformed") throw new BnfMcpError(`MCP ${toolName}: ${outcome.reason}`)
 
-  const payload = parseJson(textBlock.text, `MCP ${toolName} result`)
-
-  // Surface the soft failure as the tool failure it is. Without this the caller
-  // reaches for `data.records` on a payload that has no `data`, and the agent is
+  // Surface the failure as the tool failure it is, in both forms. Without this
+  // the caller reaches for `results` on a payload that has none, and the agent is
   // handed an opaque "TypeError: Cannot read properties of undefined" instead of
   // the upstream status.
-  if (isFailureEnvelope(payload)) {
-    const failure = softFailureError(payload, toolName)
+  if (outcome.kind === "failed") {
+    const failure = failureError(outcome, toolName)
     // BnF's quota is already blown even though our limiters granted the call:
     // pause the API's limiter so no other agent re-sends into it.
     if (failure instanceof BnfMcpRateLimitError) reportBnfUpstreamRateLimit(toolName, undefined)
     throw failure
   }
 
-  return payload as T
+  return { shape: outcome.shape, data: outcome.data, root: outcome.root }
 }

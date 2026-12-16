@@ -106,7 +106,9 @@ test("isError without any text names the failure rather than returning an empty 
 })
 
 test("no JSON object anywhere on a success is malformed", () => {
-  assert.equal(readMcpToolResult({ text: "not json" }).kind, "malformed")
-  assert.equal(readMcpToolResult({ text: undefined }).kind, "malformed")
+  const html = readMcpToolResult({ text: "<html>gateway</html>" })
+  assert.equal(html.kind === "malformed" && /not JSON/.test(html.reason), true)
+  const none = readMcpToolResult({ text: undefined })
+  assert.equal(none.kind === "malformed" && /no text content/.test(none.reason), true)
   assert.equal(readMcpToolResult({ text: "[1,2]" }).kind, "malformed")
 })

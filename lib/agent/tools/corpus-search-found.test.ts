@@ -40,6 +40,25 @@ const hit = (ark: string, title: string) => ({
   gallica_url: null,
 })
 
+/** The contract shape drops every null field (mcp-base drops None) and adds id/url/snippet/source. */
+const contractHit = (ark: string, title: string) => ({
+  id: ark,
+  ark,
+  title,
+  url: `https://gallica.bnf.fr/ark:/12148/${ark}`,
+  snippet: "…",
+  source: "Gallica (BnF)",
+  date: "1937",
+  doc_type: "fascicule",
+  language: "fre",
+})
+
+const ENVELOPE_PAGINATION = { total: 3, count: 3, has_more: false, start_record: 1 }
+const CONTRACT_PAGINATION = { ...ENVELOPE_PAGINATION, limit: 3, offset: 0 }
+
+/** What the stubbed MCP answers: the old envelope or the SDS-1244 contract body. */
+let payload: unknown
+
 before(async () => {
   // corpus_search reads the MCP env lazily (requireMcpEnv). Set here, after
   // lib/env.ts ran its import-time BNF_MCP_RATES boot check, it needs no rate
@@ -59,23 +78,11 @@ before(async () => {
     grapheRpm: 47,
     maxWaitMs: 1_000,
   })
-  globalThis.fetch = async () => {
-    const payload = {
-      pagination: { total: 3, count: 3, has_more: false, start_record: 1 },
-      executed_cql: 'dc.type all "fascicule"',
-      data: {
-        results: [
-          hit("bpt6k9700001", "Numéro un"),
-          hit("bpt6k9700002", "Numéro deux"),
-          hit("pas un identifiant !", "Inexploitable"),
-        ],
-      },
-    }
-    return new Response(
+  globalThis.fetch = async () =>
+    new Response(
       JSON.stringify({ jsonrpc: "2.0", id: "1", result: { content: [{ type: "text", text: JSON.stringify(payload) }] } }),
       { status: 200, headers: { "content-type": "application/json" } },
     )
-  }
 })
 
 after(async () => {
@@ -89,7 +96,7 @@ after(async () => {
   await deleteTestUser(user.id)
 })
 
-test("found counts every hit; the unaddressable one is explained, not lost", async () => {
+async function runSearch(): Promise<{ result: Awaited<ReturnType<typeof corpusSearchTool.handler>>; warned: unknown[] }> {
   const ctx: TurnScopedCtx = {
     signal: new AbortController().signal,
     request: new Request("http://localhost/test"),
@@ -106,12 +113,16 @@ test("found counts every hit; the unaddressable one is explained, not lost", asy
   console.warn = (message: string, detail: unknown) => {
     if (message === "[corpus_search] hit ARK refused") warned.push(detail)
   }
-  let result: Awaited<ReturnType<typeof corpusSearchTool.handler>>
   try {
-    result = await corpusSearchTool.handler({ source: "gallica", doc_type: "fascicule", query: "incendie" }, ctx)
+    const result = await corpusSearchTool.handler({ source: "gallica", doc_type: "fascicule", query: "incendie" }, ctx)
+    return { result, warned }
   } finally {
     console.warn = realWarn
   }
+}
+
+function assertFound(run: Awaited<ReturnType<typeof runSearch>>): void {
+  const { result, warned } = run
   const shown = JSON.stringify(result)
   assert.ok(typeof result === "object" && result !== null && "found" in result, shown)
   assert.equal(result.found, 3, "every hit the BnF returned")
@@ -120,4 +131,28 @@ test("found counts every hit; the unaddressable one is explained, not lost", asy
   assert.equal("ark_refused" in result && result.ark_refused, 1, "the refused ARK is counted on its own")
   assert.deepEqual(warned, [{ source: "gallica", rawArk: "pas un identifiant !" }], "and logged with its raw value")
   assert.match("explanation" in result && typeof result.explanation === "string" ? result.explanation : "", /pas un document/)
+}
+
+test("found counts every hit (old envelope); the unaddressable one is explained, not lost", async () => {
+  payload = {
+    success: true,
+    pagination: ENVELOPE_PAGINATION,
+    executed_cql: 'dc.type all "fascicule"',
+    data: { results: [hit("bpt6k9700001", "Numéro un"), hit("bpt6k9700002", "Numéro deux"), hit("pas un identifiant !", "Inexploitable")] },
+  }
+  assertFound(await runSearch())
+})
+
+test("found counts every hit (contract shape: root results, absent nulls)", async () => {
+  payload = {
+    pagination: CONTRACT_PAGINATION,
+    executed_cql: 'dc.type all "fascicule"',
+    endpoint: "gallica",
+    results: [
+      contractHit("bpt6k9700011", "Numéro un"),
+      contractHit("bpt6k9700012", "Numéro deux"),
+      contractHit("pas un identifiant !", "Inexploitable"),
+    ],
+  }
+  assertFound(await runSearch())
 })

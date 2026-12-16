@@ -62,6 +62,22 @@ test("a bare bnf__ (no tool name) is refused like any unknown tool, never sent",
   assert.deepEqual(inner.forwarded, [])
 })
 
+test("a contract refusal or a plain-text isError is not a rate limit: the bucket stays open", async () => {
+  __resetBnfRateLimiterForTests(RATES)
+  const refusal = { error: { message: "not sent", code: "invalid_argument", problems: ["'OR' must be lowercase"] } }
+  for (const answer of [
+    { isError: true, content: JSON.stringify(refusal) },
+    { isError: true, content: "Input validation error: 'query' is a required property" },
+    { isError: true, content: JSON.stringify({ error: { message: "Not found", code: "not_found", status_code: 404 } }) },
+  ]) {
+    const inner = stubRegistry(answer)
+    const registry = withBnfRateLimit(inner)
+    await registry.dispatch("bnf__bnf_search_catalogue", { query: "a" }, ctx())
+    await registry.dispatch("bnf__bnf_get_catalogue_record", { ark: "x" }, ctx())
+    assert.deepEqual(inner.forwarded, ["bnf__bnf_search_catalogue", "bnf__bnf_get_catalogue_record"])
+  }
+})
+
 test("a non-integer max_pages is refused and never sent", async () => {
   __resetBnfRateLimiterForTests(RATES)
   const inner = stubRegistry({ isError: false, content: "{}" })
@@ -77,6 +93,10 @@ test("a non-integer max_pages is refused and never sent", async () => {
 
 for (const [label, answer] of [
   ["mcp-bnf's soft 429 envelope", { isError: false, content: JSON.stringify({ success: false, status_code: 429, error: "HTTP 429" }) }],
+  [
+    "mcp-bnf's contract 429 (isError, status_code inside error, no 'HTTP 429' text)",
+    { isError: true, content: JSON.stringify({ error: { message: "Rate limited", code: "upstream_unavailable", status_code: 429 } }) },
+  ],
   ["the SDK's HTTP 429 transport error", { isError: true, content: "MCP bnf tools/call HTTP 429: Too Many Requests" }],
 ] as const) {
   test(`${label} freezes the API bucket: the next call to that API is shed`, async () => {

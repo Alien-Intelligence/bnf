@@ -127,7 +127,10 @@ function fakeAnthropic(requests: unknown[]): Server {
   })
 }
 
-/** mcp-bnf stand-in: lists one tool; every tools/call answers the soft 429 envelope. */
+/** What the stand-in answers to a tools/call: the old soft 429 envelope, or the SDS-1244 contract's isError. */
+let mcpAnswer: "envelope" | "contract" = "envelope"
+
+/** mcp-bnf stand-in: lists one tool; every tools/call answers a 429 in the shape `mcpAnswer` names. */
 function fakeMcp(calls: string[]): Server {
   return createServer((req, res) => {
     void readBody(req).then((body) => {
@@ -148,12 +151,15 @@ function fakeMcp(calls: string[]): Server {
         return
       }
       calls.push(rpc.params?.name ?? "<unnamed>")
-      const envelope = { success: false, error: "HTTP 429", status_code: 429, context: "bnf_search_catalogue" }
+      const answerBody =
+        mcpAnswer === "envelope"
+          ? { success: false, error: "HTTP 429", status_code: 429, context: "bnf_search_catalogue" }
+          : { error: { message: "Rate limited", code: "upstream_unavailable", status_code: 429 } }
       res.end(
         JSON.stringify({
           jsonrpc: "2.0",
           id: rpc.id,
-          result: { content: [{ type: "text", text: JSON.stringify(envelope) }] },
+          result: { ...(mcpAnswer === "contract" && { isError: true }), content: [{ type: "text", text: JSON.stringify(answerBody) }] },
         }),
       )
     })
@@ -257,7 +263,8 @@ function assertShedByFreeze(results: Results, firstId: string, secondId: string)
   assert.match(shed.content, /"api":"catalogue"/, "shed by the pause the 429 caused")
 }
 
-test("OpenRouter (the production runner) dispatches every bnf__ call through the limiter", async () => {
+async function openRouterRunSheds429(answer: "envelope" | "contract"): Promise<void> {
+  mcpAnswer = answer
   __resetBnfRateLimiterForTests(RATES)
   mcpCalls.length = 0
   const requests: unknown[] = []
@@ -290,9 +297,18 @@ test("OpenRouter (the production runner) dispatches every bnf__ call through the
   } finally {
     await close(openrouter)
   }
+}
+
+test("OpenRouter (the production runner) dispatches every bnf__ call through the limiter", async () => {
+  await openRouterRunSheds429("envelope")
+})
+
+test("OpenRouter: the contract's isError 429 (status_code inside error) freezes the bucket the same way", async () => {
+  await openRouterRunSheds429("contract")
 })
 
 test("the Claude runner dispatches every bnf__ call through the limiter, and refuses an unknown one", async () => {
+  mcpAnswer = "envelope"
   __resetBnfRateLimiterForTests(RATES)
   mcpCalls.length = 0
   const anthropicRequests: unknown[] = []

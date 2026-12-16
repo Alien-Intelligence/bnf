@@ -34,6 +34,15 @@ import { kickBufferEnrich } from "@/lib/buffer/enricher"
 import { requireMcpEnv } from "@/lib/env"
 import { callBnfTool } from "@/lib/mcp/call"
 import {
+  readCataloguePage,
+  readGallicaPage,
+  searchTotal,
+  type BnfDiagnostic,
+  type BnfSearchPagination,
+  type CatalogueHit,
+  type GallicaHit,
+} from "@/lib/mcp/search-payload"
+import {
   BnfMcpError,
   BnfMcpQueryRefusedError,
   BnfMcpQuotaSaturatedError,
@@ -529,62 +538,8 @@ export const bufferClearTool = defineTool<z.ZodObject<Record<string, never>>, Tu
 // corpus_search — BnF catalogue/Gallica search that funnels hits into the buffer
 // ---------------------------------------------------------------------------
 
-/** MCP search pagination block (bnf_search_gallica / bnf_search_catalogue). */
-interface BnfSearchPagination {
-  total: number
-  count: number
-  has_more: boolean
-  next_start_record?: number
-  start_record: number
-}
-/** One Gallica hit (bnf_search_gallica → data.data.results[], search_gallica.py). */
-export interface GallicaHit {
-  ark: string
-  title: string | null
-  creator: string | null
-  date: string | null
-  subject: string[] | null
-  description: string | null
-  doc_type: string | null
-  language: string | null
-  gallica_url: string | null
-}
-/** One catalogue hit (bnf_search_catalogue → data.data.records[]). No doc_type.
- *  `isbn` / `issn` are read but not stored (no filter needs them). */
-export interface CatalogueHit {
-  ark: string
-  title: string | null
-  author: string | null
-  date: string | null
-  publisher: string | null
-  language: string | null
-  isbn: string | null
-  issn: string | null
-  catalogue_url: string | null
-  gallica_url: string | null
-}
-/** One thing the BnF refused, in its own words (mcp-bnf >= 0.4.0). */
-interface BnfDiagnostic {
-  uri: string
-  message: string
-  details: string
-}
-/** Fields every search payload carries, whatever the source. */
-interface BnfSearchCommon {
-  pagination: BnfSearchPagination
-  /** The CQL actually sent — provenance for the buffer and the UI. */
-  executed_cql?: string
-  endpoint?: string
-  collapsing?: boolean
-  /** Present when the endpoint refused part of the query; explains a zero. */
-  diagnostics?: BnfDiagnostic[]
-}
-interface GallicaPayload extends BnfSearchCommon {
-  data: { results: GallicaHit[] }
-}
-interface CataloguePayload extends BnfSearchCommon {
-  data: { records: CatalogueHit[] }
-}
+// The search payload types and their parsing (both wire shapes) live in lib/mcp/search-payload.ts.
+export type { CatalogueHit, GallicaHit } from "@/lib/mcp/search-payload"
 
 /**
  * Search-hit ARK → the canonical full ARK (built by `fullBnfArk`, the one
@@ -833,15 +788,15 @@ async function countMatches(
 ): Promise<number | null> {
   const tool = BNF_SEARCH_TOOL[source]
   try {
-    const payload = await callBnfTool<{ pagination: BnfSearchPagination }>(
+    const result = await callBnfTool(
       mcpEnv.BNF_MCP_URL,
       mcpEnv.BNF_MCP_TOKEN,
       tool,
       { response_format: "json", query, start_record: 1, maximum_records: 1 },
       signal,
     )
-    const total = payload.pagination?.total
-    if (typeof total !== "number") {
+    const total = searchTotal(result)
+    if (total === undefined) {
       // Succeeded but shaped wrong — the same contract breach the search branches
       // throw on. Here it only costs the diagnostic, so log it rather than fail
       // the search, but never let it pass as an ordinary "probe unavailable".
@@ -1377,24 +1332,15 @@ export const corpusSearchTool = defineTool<
     let arkRefused = 0
     try {
       if (input.source === DOCUMENT_SOURCE.GALLICA) {
-        const payload = await callBnfTool<GallicaPayload>(
-          mcpEnv.BNF_MCP_URL,
-          mcpEnv.BNF_MCP_TOKEN,
+        const page = readGallicaPage(
           BNF_SEARCH_TOOL.gallica,
-          args,
-          ctx.signal,
+          await callBnfTool(mcpEnv.BNF_MCP_URL, mcpEnv.BNF_MCP_TOKEN, BNF_SEARCH_TOOL.gallica, args, ctx.signal),
         )
-        pagination = payload.pagination
-        executedCql = payload.executed_cql
-        endpoint = payload.endpoint
-        collapsing = payload.collapsing
-        diagnostics = payload.diagnostics ?? []
-        // `callBnfTool` has already rejected the `{success:false}` envelope, so a
-        // payload reaching here and still missing its result list is a contract
-        // breach, not an empty search — say so rather than staging nothing.
-        if (!Array.isArray(payload.data?.results)) {
-          throw new BnfMcpError(`${BNF_SEARCH_TOOL.gallica}: payload carried no results array`)
-        }
+        pagination = page.pagination
+        executedCql = page.executedCql
+        endpoint = page.endpoint
+        collapsing = page.collapsing
+        diagnostics = page.diagnostics
         // The search's own doc_type filter classifies every hit better than
         // the hit's label (Gallica labels press issues and monographs alike
         // `text`). The collapsing mode is recorded as provenance only.
@@ -1402,32 +1348,24 @@ export const corpusSearchTool = defineTool<
           docTypeFilter: gallicaSearchDocType(input.doc_type, executedCql ?? input.cql),
           collapsing: collapsing ?? input.collapsing ?? GALLICA_COLLAPSING_DEFAULT,
         }
-        hitCount = payload.data.results.length
-        const hits = mapHits(payload.data.results, input.source, (h) => candidateFromGallicaHit(h, search))
+        hitCount = page.hits.length
+        const hits = mapHits(page.hits, input.source, (h) => candidateFromGallicaHit(h, search))
         const mapped = hits.mapped
         arkRefused = hits.refused
         typeAmbiguous = mapped.filter((c) => c.typeAmbiguous).length
         candidates = mapped.map(({ typeAmbiguous: _ambiguous, ...c }) => c)
       } else {
-        const payload = await callBnfTool<CataloguePayload>(
-          mcpEnv.BNF_MCP_URL,
-          mcpEnv.BNF_MCP_TOKEN,
+        const page = readCataloguePage(
           BNF_SEARCH_TOOL.catalogue,
-          args,
-          ctx.signal,
+          await callBnfTool(mcpEnv.BNF_MCP_URL, mcpEnv.BNF_MCP_TOKEN, BNF_SEARCH_TOOL.catalogue, args, ctx.signal),
         )
-        pagination = payload.pagination
-        executedCql = payload.executed_cql
-        endpoint = payload.endpoint
-        collapsing = payload.collapsing
-        diagnostics = payload.diagnostics ?? []
-        // See the gallica branch: a successful payload without its record list
-        // is a contract breach, not an empty search.
-        if (!Array.isArray(payload.data?.records)) {
-          throw new BnfMcpError(`${BNF_SEARCH_TOOL.catalogue}: payload carried no records array`)
-        }
-        hitCount = payload.data.records.length
-        const hits = mapHits(payload.data.records, input.source, candidateFromCatalogueHit)
+        pagination = page.pagination
+        executedCql = page.executedCql
+        endpoint = page.endpoint
+        collapsing = page.collapsing
+        diagnostics = page.diagnostics
+        hitCount = page.hits.length
+        const hits = mapHits(page.hits, input.source, candidateFromCatalogueHit)
         candidates = hits.mapped
         arkRefused = hits.refused
       }

@@ -21,7 +21,7 @@
 
 import "server-only"
 
-import { MCP_RESULT_KEY } from "@/lib/constants"
+import { MCP_DIAGNOSTIC_EXCERPT_CHARS, MCP_RESULT_KEY } from "@/lib/constants"
 
 export type McpResultShape = "envelope" | "contract"
 
@@ -130,7 +130,13 @@ export function readMcpToolResult(result: McpToolResultInput): McpToolOutcome {
   }
 
   if (body === undefined) {
-    return { kind: "malformed", reason: "the result has no JSON object in its text block or structuredContent" }
+    return {
+      kind: "malformed",
+      reason:
+        result.text === undefined
+          ? "no text content in result"
+          : `result text is not JSON (an object was expected): ${result.text.slice(0, MCP_DIAGNOSTIC_EXCERPT_CHARS)}`,
+    }
   }
 
   const success = body[MCP_RESULT_KEY.SUCCESS]

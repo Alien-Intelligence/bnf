@@ -26,7 +26,7 @@ import {
   reportBnfUpstreamRateLimit,
 } from "./rate-limit"
 import { callBnfTool } from "./call"
-import { BnfMcpRateLimitError } from "./errors"
+import { BnfMcpError, BnfMcpQueryRefusedError, BnfMcpRateLimitError } from "./errors"
 import { BNF_MCP_TOOLS, bnfToolFromPrefixed } from "./tools"
 
 /** A controllable clock: `sleep` advances it instead of waiting. */
@@ -338,6 +338,77 @@ test("callBnfTool: mcp-bnf's soft status_code 429 envelope pauses the API too", 
   const t0 = clock.t
   assert.ok((await acquireBnfMcp("bnf_get_catalogue_record", {}, undefined)).ok)
   assert.equal(clock.t - t0, 10_000)
+})
+
+/** A tools/call answer that is `isError`, as the contract servers return a tool-level failure. */
+function isErrorResponse(text: string): Response {
+  return new Response(
+    JSON.stringify({ jsonrpc: "2.0", id: "1", result: { isError: true, content: [{ type: "text", text }] } }),
+    { status: 200, headers: { "content-type": "application/json" } },
+  )
+}
+
+test("callBnfTool: the contract's 429 (status_code inside error, no 'HTTP 429' in the text) pauses the API too", async () => {
+  const { clock, now, sleep } = fakeClock()
+  __resetBnfRateLimiterForTests({ ...PROD_RATES, maxWaitMs: 60_000, now, sleep, wallClock: () => 50_000 })
+  const body = { error: { message: "Rate limited", code: "upstream_unavailable", status_code: 429 } }
+  await withFetch(
+    () => isErrorResponse(JSON.stringify(body)),
+    async () => {
+      await assert.rejects(callBnfTool("http://mcp.test/mcp", "t", "bnf_search_catalogue", {}), BnfMcpRateLimitError)
+    },
+  )
+  const t0 = clock.t
+  assert.ok((await acquireBnfMcp("bnf_get_catalogue_record", {}, undefined)).ok)
+  assert.equal(clock.t - t0, 10_000, "paused to the next clock minute, exactly like the envelope's 429")
+})
+
+test("callBnfTool: the contract's CQL refusal is a BnfMcpQueryRefusedError carrying the problems", async () => {
+  const { now, sleep } = fakeClock()
+  __resetBnfRateLimiterForTests({ ...PROD_RATES, now, sleep })
+  const body = { error: { message: "…not sent.", code: "invalid_argument", problems: ["'OR' must be lowercase"] } }
+  await withFetch(
+    () => isErrorResponse(JSON.stringify(body)),
+    async () => {
+      await assert.rejects(callBnfTool("http://mcp.test/mcp", "t", "bnf_search_gallica", {}), (err: unknown) => {
+        assert.ok(err instanceof BnfMcpQueryRefusedError)
+        assert.deepEqual(err.problems, ["'OR' must be lowercase"])
+        return true
+      })
+    },
+  )
+})
+
+test("callBnfTool: the envelope's CQL refusal (isError unset) still maps to BnfMcpQueryRefusedError", async () => {
+  const { now, sleep } = fakeClock()
+  __resetBnfRateLimiterForTests({ ...PROD_RATES, now, sleep })
+  const envelope = { success: false, error: "not sent", problems: ["'OR' must be lowercase"] }
+  await withFetch(
+    () =>
+      new Response(
+        JSON.stringify({ jsonrpc: "2.0", id: "1", result: { content: [{ type: "text", text: JSON.stringify(envelope) }] } }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    async () => {
+      await assert.rejects(callBnfTool("http://mcp.test/mcp", "t", "bnf_search_gallica", {}), BnfMcpQueryRefusedError)
+    },
+  )
+})
+
+test("callBnfTool: a plain-text isError (protocol-level refusal) is the generic BnfMcpError, never a rate limit", async () => {
+  const { now, sleep } = fakeClock()
+  __resetBnfRateLimiterForTests({ ...PROD_RATES, now, sleep })
+  await withFetch(
+    () => isErrorResponse("Input validation error: 'ark' is a required property"),
+    async () => {
+      await assert.rejects(callBnfTool("http://mcp.test/mcp", "t", "bnf_get_document_info", {}), (err: unknown) => {
+        assert.ok(err instanceof BnfMcpError)
+        assert.ok(!(err instanceof BnfMcpRateLimitError) && !(err instanceof BnfMcpQueryRefusedError))
+        assert.match(err.message, /Input validation error/)
+        return true
+      })
+    },
+  )
 })
 
 test("callBnfTool: a non-JSON body is the contract's BnfMcpError, not a raw SyntaxError", async () => {

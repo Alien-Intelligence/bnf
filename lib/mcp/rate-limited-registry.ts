@@ -23,34 +23,25 @@ import {
   reportBnfUpstreamRateLimit,
 } from "./rate-limit"
 import { BNF_MCP_SERVER_NAME, BNF_MCP_TOOLS, bnfToolFromPrefixed } from "./tools"
+import { readMcpToolResult } from "./tool-result"
 
 /** The SDK's text for an MCP transport failure carries the HTTP status
  *  (`MCP bnf tools/call HTTP 429: …`, @alien/chat-sdk dist/claude `rpc`). */
 const HTTP_429_IN_ERROR_TEXT = /\bHTTP 429\b/
 
 /**
- * True when the dispatched result says BnF answered 429: either the SDK's
- * transport error (HTTP 429 from the MCP/proxy), or mcp-bnf's soft-failure
- * envelope `{ success: false, status_code: 429 }` in the tool's JSON text.
+ * True when the dispatched result says BnF answered 429: the SDK's transport
+ * error (HTTP 429 from the MCP/proxy), or mcp-bnf's own report of it, read from
+ * `status_code` in either wire shape (lib/mcp/tool-result.ts): the old soft
+ * envelope `{ success: false, status_code: 429 }`, or the contract's
+ * `isError` + `{ error: { status_code: 429 } }` whose message ("Rate limited")
+ * no longer says "HTTP 429".
  * The SDK drops response headers, so no Retry-After is available on this path.
  */
 function isUpstreamRateLimited(result: ToolDispatchResult): boolean {
   if (result.isError && HTTP_429_IN_ERROR_TEXT.test(result.content)) return true
-  let payload: unknown
-  try {
-    payload = JSON.parse(result.content)
-  } catch {
-    // Not JSON: a plain-text tool result, which cannot carry the envelope.
-    return false
-  }
-  return (
-    typeof payload === "object" &&
-    payload !== null &&
-    "success" in payload &&
-    payload.success === false &&
-    "status_code" in payload &&
-    payload.status_code === 429
-  )
+  const outcome = readMcpToolResult({ isError: result.isError, text: result.content })
+  return outcome.kind === "failed" && outcome.statusCode === 429
 }
 
 /**

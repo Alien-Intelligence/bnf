@@ -1,0 +1,32 @@
+{
+  "results": [
+    {
+      "id": "bpt6k5738219s",
+      "title": "La plage d'Etretat par l'auteur de \"Monsieur X et Mme ***\"",
+      "url": "https://gallica.bnf.fr/ark:/12148/bpt6k5738219s",
+      "snippet": "Roman",
+      "source": "Gallica (BnF)",
+      "ark": "bpt6k5738219s",
+      "creator": "Auteur, Un",
+      "date": "1883",
+      "subject": [],
+      "description": "Roman",
+      "doc_type": "monographie",
+      "language": "fre",
+      "gallica_url": "https://gallica.bnf.fr/ark:/12148/bpt6k5738219s"
+    }
+  ],
+  "pagination": {
+    "limit": 15,
+    "offset": 0,
+    "has_more": true,
+    "total": 1234,
+    "next_offset": 15,
+    "start_record": 1,
+    "count": 15,
+    "next_start_record": 16
+  },
+  "endpoint": "gallica",
+  "executed_cql": "gallica all \"etretat\"",
+  "collapsing": true
+}
