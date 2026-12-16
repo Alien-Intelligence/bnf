@@ -287,6 +287,15 @@ re-asserts it when a registry is built. The chart renders the object from
 `config.bnfMcpRate`, every rate `required`, and a per-replica share below 1/min fails the render
 (`bnf-demo.bnfRateShare`) instead of flooring up past the quota.
 
+Two MCP result shapes are live during the SDS-1244 dual period, and every reader goes
+through `readMcpToolResult` (`lib/mcp/tool-result.ts`): the old `{ success, data }`
+envelope, and the contract (the result object itself; a failure is `isError` +
+`{ error: { message, code?, status_code?, problems? } }`). A 429 is recognised by
+`status_code`, never by the text. Until the envelope branch is removed (condition in
+`tool-result.ts`), a call is metered at the max of both servers' cost: a page read
+weighs 2 (ALTO + manifest) and `bnf_get_periodical_issues` takes a second grant on the
+catalogue bucket (its title lookup).
+
 Not covered, on purpose: MCP `tools/list` discovery (never reaches BnF);
 other mcp-bnf clients sharing the platform connectors (none in prod besides
 this app); the upstream HTTP requests a tool makes internally beyond the
