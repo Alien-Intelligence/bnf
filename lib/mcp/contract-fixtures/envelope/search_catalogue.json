@@ -1,0 +1,27 @@
+{
+  "success": true,
+  "data": {
+    "records": [
+      {
+        "ark": "cb34355551z",
+        "title": "Figaro",
+        "author": "Villemessant, Hippolyte de",
+        "date": "1854-",
+        "publisher": "Figaro",
+        "language": "fre",
+        "isbn": null,
+        "issn": "0182-5852",
+        "catalogue_url": "https://catalogue.bnf.fr/ark:/12148/cb34355551z",
+        "gallica_url": null
+      }
+    ]
+  },
+  "pagination": {
+    "total": 1,
+    "count": 1,
+    "has_more": false,
+    "start_record": 1
+  },
+  "endpoint": "catalogue",
+  "executed_cql": "bib.persistentId all \"cb34355551z\""
+}

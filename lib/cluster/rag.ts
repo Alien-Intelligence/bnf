@@ -97,8 +97,8 @@ export interface RagQueryRequest extends DatasetIdCached {
 
 export interface RagQueryResponse {
   passages: RagPassage[]
-  /** Total number of passages the search matched. */
-  total: number
+  /** Number of passages this page of the search returned (a page size, not a count of matches: 03 DC3). */
+  returned: number
   /** Version tag of the embedding model used (FAKE_RAG_MODEL_VERSION in fake mode). */
   modelVersion: string
 }

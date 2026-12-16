@@ -202,7 +202,7 @@ export const RealRagRunner = {
 
     return {
       passages,
-      total: data.total,
+      returned: data.returned,
       modelVersion: MODEL_VERSION,
     }
   },

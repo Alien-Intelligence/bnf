@@ -505,6 +505,23 @@ export const MCP_DIAGNOSTIC_EXCERPT_CHARS = 200
 /** The streamable-HTTP session header, on `initialize`'s response and on every later request (HTTP headers are case-insensitive). */
 export const MCP_SESSION_HEADER = "mcp-session-id"
 
+/**
+ * Keys of an MCP `tools/call` result body, as the two shapes spell them (read by
+ * lib/mcp/tool-result.ts). The old envelope is `{ success, data, error, status_code,
+ * problems }`; the SDS-1244 contract returns the result object itself and puts a
+ * failure under `error: { message, code?, status_code?, problems? }`.
+ */
+export const MCP_RESULT_KEY = {
+  SUCCESS: "success",
+  DATA: "data",
+  ERROR: "error",
+  MESSAGE: "message",
+  CODE: "code",
+  STATUS_CODE: "status_code",
+  PROBLEMS: "problems",
+  NOTICES: "notices",
+} as const
+
 /** clientInfo sent in the MCP `initialize` handshake. */
 export const MCP_CLIENT_NAME = "bnf-corpus-research"
 export const MCP_CLIENT_VERSION = "0.1.0"

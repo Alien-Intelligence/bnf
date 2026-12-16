@@ -259,11 +259,24 @@ reservation that is neither sent nor released within `maxWaitMs` +
 - **Weights are upstream requests.** `bnfMcpCallWeight`: a full-text read
   (`bnf_get_document_text`) is 2 + pages (OAI record + pagination + one ALTO
   per page, default 10, max 200); `bnf_find_person` 3, `bnf_find_work` 2,
-  everything else 1. A `max_pages` that is not an integer is refused — mcp-bnf
+  `bnf_get_page_text` 2 (ALTO + the manifest the contract server reads for the
+  title), everything else 1. `bnf_get_periodical_issues` also takes one grant
+  on the catalogue bucket (the contract server's title lookup), via
+  `bnfMcpCallCost`. A `max_pages` that is not an integer is refused — mcp-bnf
   would coerce `"150"` to 150 pages.
+- **Two result shapes are live (SDS-1244 dual period).** Every reader goes
+  through `readMcpToolResult` (`lib/mcp/tool-result.ts`): the old
+  `{ success, data }` envelope, or the contract (the result object itself; a
+  failure is `isError` + `{ error: { message, code?, status_code?, problems? } }`).
+  A status is read from `status_code`, never from the text. Until the envelope
+  branch is removed (condition in `tool-result.ts`), a call is metered at the max
+  of both servers' cost, which is why the weights above carry the contract
+  server's extra requests.
 - **A BnF 429 pauses the API.** When BnF answers 429 anyway — HTTP 429 on
-  `callBnfTool`, the SDK's `HTTP 429` transport error, or mcp-bnf's soft
-  envelope `{ success: false, status_code: 429 }` in the tool result — the
+  `callBnfTool`, the SDK's `HTTP 429` transport error, mcp-bnf's soft
+  envelope `{ success: false, status_code: 429 }` in the tool result, or the
+  contract form (`isError` + `{ error: { status_code: 429 } }`, whose message
+  no longer says "HTTP 429") — the
   API's limiter is paused for `Retry-After` when sent, otherwise until the next
   clock-minute boundary, capped at 5 minutes (`BNF_RATE_LIMIT_FREEZE_MAX_MS`).
 - **Cancellation is honoured while queued.** A caller whose turn aborts leaves

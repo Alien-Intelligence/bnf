@@ -20,13 +20,14 @@ import {
   __bnfRateUsageForTests,
   __resetBnfRateLimiterForTests,
   acquireBnfMcp,
+  bnfMcpCallCost,
   bnfMcpCallWeight,
   isBnfMcpToolName,
   quotaSaturatedResult,
   reportBnfUpstreamRateLimit,
 } from "./rate-limit"
 import { callBnfTool } from "./call"
-import { BnfMcpRateLimitError } from "./errors"
+import { BnfMcpError, BnfMcpQueryRefusedError, BnfMcpRateLimitError } from "./errors"
 import { BNF_MCP_TOOLS, bnfToolFromPrefixed } from "./tools"
 
 /** A controllable clock: `sleep` advances it instead of waiting. */
@@ -340,6 +341,77 @@ test("callBnfTool: mcp-bnf's soft status_code 429 envelope pauses the API too", 
   assert.equal(clock.t - t0, 10_000)
 })
 
+/** A tools/call answer that is `isError`, as the contract servers return a tool-level failure. */
+function isErrorResponse(text: string): Response {
+  return new Response(
+    JSON.stringify({ jsonrpc: "2.0", id: "1", result: { isError: true, content: [{ type: "text", text }] } }),
+    { status: 200, headers: { "content-type": "application/json" } },
+  )
+}
+
+test("callBnfTool: the contract's 429 (status_code inside error, no 'HTTP 429' in the text) pauses the API too", async () => {
+  const { clock, now, sleep } = fakeClock()
+  __resetBnfRateLimiterForTests({ ...PROD_RATES, maxWaitMs: 60_000, now, sleep, wallClock: () => 50_000 })
+  const body = { error: { message: "Rate limited", code: "upstream_unavailable", status_code: 429 } }
+  await withFetch(
+    () => isErrorResponse(JSON.stringify(body)),
+    async () => {
+      await assert.rejects(callBnfTool("http://mcp.test/mcp", "t", "bnf_search_catalogue", {}), BnfMcpRateLimitError)
+    },
+  )
+  const t0 = clock.t
+  assert.ok((await acquireBnfMcp("bnf_get_catalogue_record", {}, undefined)).ok)
+  assert.equal(clock.t - t0, 10_000, "paused to the next clock minute, exactly like the envelope's 429")
+})
+
+test("callBnfTool: the contract's CQL refusal is a BnfMcpQueryRefusedError carrying the problems", async () => {
+  const { now, sleep } = fakeClock()
+  __resetBnfRateLimiterForTests({ ...PROD_RATES, now, sleep })
+  const body = { error: { message: "…not sent.", code: "invalid_argument", problems: ["'OR' must be lowercase"] } }
+  await withFetch(
+    () => isErrorResponse(JSON.stringify(body)),
+    async () => {
+      await assert.rejects(callBnfTool("http://mcp.test/mcp", "t", "bnf_search_gallica", {}), (err: unknown) => {
+        assert.ok(err instanceof BnfMcpQueryRefusedError)
+        assert.deepEqual(err.problems, ["'OR' must be lowercase"])
+        return true
+      })
+    },
+  )
+})
+
+test("callBnfTool: the envelope's CQL refusal (isError unset) still maps to BnfMcpQueryRefusedError", async () => {
+  const { now, sleep } = fakeClock()
+  __resetBnfRateLimiterForTests({ ...PROD_RATES, now, sleep })
+  const envelope = { success: false, error: "not sent", problems: ["'OR' must be lowercase"] }
+  await withFetch(
+    () =>
+      new Response(
+        JSON.stringify({ jsonrpc: "2.0", id: "1", result: { content: [{ type: "text", text: JSON.stringify(envelope) }] } }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    async () => {
+      await assert.rejects(callBnfTool("http://mcp.test/mcp", "t", "bnf_search_gallica", {}), BnfMcpQueryRefusedError)
+    },
+  )
+})
+
+test("callBnfTool: a plain-text isError (protocol-level refusal) is the generic BnfMcpError, never a rate limit", async () => {
+  const { now, sleep } = fakeClock()
+  __resetBnfRateLimiterForTests({ ...PROD_RATES, now, sleep })
+  await withFetch(
+    () => isErrorResponse("Input validation error: 'ark' is a required property"),
+    async () => {
+      await assert.rejects(callBnfTool("http://mcp.test/mcp", "t", "bnf_get_document_info", {}), (err: unknown) => {
+        assert.ok(err instanceof BnfMcpError)
+        assert.ok(!(err instanceof BnfMcpRateLimitError) && !(err instanceof BnfMcpQueryRefusedError))
+        assert.match(err.message, /Input validation error/)
+        return true
+      })
+    },
+  )
+})
+
 test("callBnfTool: a non-JSON body is the contract's BnfMcpError, not a raw SyntaxError", async () => {
   const { now, sleep } = fakeClock()
   __resetBnfRateLimiterForTests({ ...PROD_RATES, now, sleep })
@@ -390,9 +462,46 @@ test("call weights count upstream requests, not MCP calls", () => {
   assert.deepEqual(bnfMcpCallWeight("bnf_get_document_text", { max_pages: 0 }), { ok: true, weight: 3 })
   assert.deepEqual(bnfMcpCallWeight("bnf_find_person", {}), { ok: true, weight: 3 })
   assert.deepEqual(bnfMcpCallWeight("bnf_find_work", {}), { ok: true, weight: 2 })
+  // Dual period (SDS-1244, 06 B3a): a page read is the old ALTO call or the contract's ALTO + manifest.
+  assert.deepEqual(bnfMcpCallWeight("bnf_get_page_text", {}), { ok: true, weight: 2 })
   for (const bad of ["150", 2.5, null, Number.NaN]) {
     assert.equal(bnfMcpCallWeight("bnf_get_document_text", { max_pages: bad }).ok, false, String(bad))
   }
+})
+
+test("bnf_get_periodical_issues also takes one grant on the catalogue API, never extra weight on the issues bucket", async () => {
+  assert.deepEqual(bnfMcpCallCost("bnf_get_periodical_issues", {}), {
+    ok: true,
+    grants: [
+      { api: BNF_API.ISSUES, weight: 1 },
+      { api: BNF_API.CATALOGUE, weight: 1 },
+    ],
+    total: 2,
+  })
+  assert.deepEqual(bnfMcpCallCost("bnf_search_catalogue", {}), { ok: true, grants: [{ api: BNF_API.CATALOGUE, weight: 1 }], total: 1 })
+  assert.equal(bnfMcpCallCost("bnf_get_document_text", { max_pages: "x" }).ok, false)
+
+  const { now, sleep } = fakeClock()
+  __resetBnfRateLimiterForTests({ ...PROD_RATES, now, sleep })
+  const grant = await acquireBnfMcp("bnf_get_periodical_issues", {}, undefined)
+  assert.ok(grant.ok)
+  assert.equal(__bnfRateUsageForTests(GLOBAL_LIMIT), 2, "both upstream requests count globally")
+  assert.equal(__bnfRateUsageForTests(BNF_API.ISSUES), 1)
+  assert.equal(__bnfRateUsageForTests(BNF_API.CATALOGUE), 1)
+  grant.release()
+  assert.equal(__bnfRateUsageForTests(GLOBAL_LIMIT), 0)
+  assert.equal(__bnfRateUsageForTests(BNF_API.CATALOGUE), 0)
+})
+
+test("a periodical-issues call shed on the catalogue bucket names it and gives back everything it held", async () => {
+  const { now, sleep } = fakeClock()
+  __resetBnfRateLimiterForTests({ ...PROD_RATES, catalogueRpm: 1, maxWaitMs: 1_000, now, sleep })
+  assert.ok((await acquireBnfMcp("bnf_search_catalogue", {}, undefined)).ok, "the catalogue's only slot is taken")
+  const before = { global: __bnfRateUsageForTests(GLOBAL_LIMIT), issues: __bnfRateUsageForTests(BNF_API.ISSUES) }
+  const shed = await acquireBnfMcp("bnf_get_periodical_issues", {}, undefined)
+  assert.ok(!shed.ok && shed.kind === "saturated" && shed.api === BNF_API.CATALOGUE)
+  assert.equal(__bnfRateUsageForTests(GLOBAL_LIMIT), before.global, "the global reservation was released")
+  assert.equal(__bnfRateUsageForTests(BNF_API.ISSUES), before.issues, "and so was the issues reservation")
 })
 
 test("tool names: the known set, and a bare or unknown bnf__ name stays BnF egress", () => {

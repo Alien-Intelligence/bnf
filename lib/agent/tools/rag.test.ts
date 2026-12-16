@@ -150,7 +150,7 @@ test("rag_query and rag_keyword_search read the CORPUS project with the turn's s
   const seen: Array<{ projectId: string; signal: AbortSignal }> = []
   ClusterRagClient.query = async (req) => {
     seen.push(req)
-    return { passages: [], total: 0, modelVersion: "test" }
+    return { passages: [], returned: 0, modelVersion: "test" }
   }
   ClusterRagClient.keywordSearch = async (req) => {
     seen.push(req)
@@ -175,7 +175,7 @@ test("rag_query does not pass filters it cannot apply, and reports them as ignor
   const seen: Array<Record<string, unknown>> = []
   ClusterRagClient.query = async (req) => {
     seen.push({ ...req })
-    return { passages: [], total: 0, modelVersion: "test" }
+    return { passages: [], returned: 0, modelVersion: "test" }
   }
   let withFilters: unknown
   let without: unknown
@@ -186,8 +186,8 @@ test("rag_query does not pass filters it cannot apply, and reports them as ignor
     ClusterRagClient.query = original
   }
   assert.ok(seen.every((req) => !("filters" in req)), "the facade request carries no filters")
-  assert.deepEqual(withFilters, { passages: [], total: 0, modelVersion: "test", ignoredFilters: ["yearFrom", "lang"] })
-  assert.deepEqual(without, { passages: [], total: 0, modelVersion: "test" })
+  assert.deepEqual(withFilters, { passages: [], returned: 0, modelVersion: "test", ignoredFilters: ["yearFrom", "lang"] })
+  assert.deepEqual(without, { passages: [], returned: 0, modelVersion: "test" })
 })
 
 test("rag_query and rag_keyword_search resolve their defaults once, in the handler", async () => {
@@ -197,7 +197,7 @@ test("rag_query and rag_keyword_search resolve their defaults once, in the handl
   const limits: number[] = []
   ClusterRagClient.query = async (req) => {
     ks.push(req.k)
-    return { passages: [], total: 0, modelVersion: "test" }
+    return { passages: [], returned: 0, modelVersion: "test" }
   }
   ClusterRagClient.keywordSearch = async (req) => {
     limits.push(req.limit)

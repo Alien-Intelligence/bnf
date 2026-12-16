@@ -8,9 +8,11 @@ import assert from "node:assert/strict"
 import { z } from "zod"
 import {
   DataclusterMcpClient,
+  DataclusterMcpError,
   DataclusterMcpNotFoundError,
   DataclusterMcpProtocolError,
   DataclusterMcpRequestError,
+  DataclusterMcpToolError,
 } from "./datacluster-mcp-client"
 
 /** The part of a JSON-RPC request the stub routes on. */
@@ -38,6 +40,13 @@ after(() => {
 function toolResult(payload: unknown): Response {
   return new Response(
     JSON.stringify({ jsonrpc: "2.0", id: "1", result: { content: [{ type: "text", text: JSON.stringify(payload) }] } }),
+    { status: 200, headers: { "content-type": "application/json" } },
+  )
+}
+/** A tools/call result flagged `isError`, as a contract server returns a tool-level failure. */
+function isErrorResult(text: string): Response {
+  return new Response(
+    JSON.stringify({ jsonrpc: "2.0", id: "1", result: { isError: true, content: [{ type: "text", text }] } }),
     { status: 200, headers: { "content-type": "application/json" } },
   )
 }
@@ -177,4 +186,59 @@ test("a 400 that merely mentions a session is not taken for a stale one", async 
   handler = (body) =>
     body.method === "initialize" ? session() : new Response("dataset_ids must not reference session data", { status: 400 })
   await assert.rejects(new DataclusterMcpClient({ signal: new AbortController().signal }).listDatasets(10, 0), DataclusterMcpRequestError)
+})
+
+const client = () => new DataclusterMcpClient({ signal: new AbortController().signal })
+
+test("a contract isError {error:{message}} is a terminal DataclusterMcpToolError carrying the message, not the raw JSON", async () => {
+  let toolCalls = 0
+  handler = (body) => {
+    if (body.method === "initialize") return session()
+    toolCalls++
+    return isErrorResult(JSON.stringify({ error: { message: "Dataset not found", code: "not_found", status_code: 404 } }))
+  }
+  await assert.rejects(client().listDatasets(10, 0), (err: unknown) => {
+    assert.ok(err instanceof DataclusterMcpToolError)
+    assert.match(err.message, /Dataset not found/)
+    assert.doesNotMatch(err.message, /status_code|"error"/)
+    return true
+  })
+  assert.equal(toolCalls, 1, "terminal: no retry")
+})
+
+test("a plain-text isError (a protocol-level refusal) is a terminal tool error with its text", async () => {
+  handler = (body) => (body.method === "initialize" ? session() : isErrorResult("Input validation error: 'limit' must be <= 100"))
+  await assert.rejects(client().listDatasets(10, 0), (err: unknown) => err instanceof DataclusterMcpToolError && /must be <= 100/.test(err.message))
+})
+
+test("the old envelope's soft failure stays a retryable DataclusterMcpError, not a tool error", async () => {
+  handler = (body) => (body.method === "initialize" ? session() : toolResult({ success: false, error: "cluster is reindexing" }))
+  await assert.rejects(client().listDatasets(10, 0), (err: unknown) => {
+    assert.ok(err instanceof DataclusterMcpError && !(err instanceof DataclusterMcpToolError))
+    assert.match(err.message, /cluster is reindexing/)
+    return true
+  })
+})
+
+test("a contract result read from structuredContent alone (no text block) is accepted", async () => {
+  handler = (body) =>
+    body.method === "initialize"
+      ? session()
+      : new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: "1",
+            result: { structuredContent: { datasets: [{ dataset_id: "113:3", name: "n", slug: "bnf-x", entry_count: 1 }] } },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        )
+  assert.deepEqual((await client().listDatasets(10, 0)).map((d) => d.dataset_id), ["113:3"])
+})
+
+test("a contract list_datasets success reads the root `datasets`", async () => {
+  handler = (body) =>
+    body.method === "initialize"
+      ? session()
+      : toolResult({ datasets: [{ dataset_id: "113:3", name: "n", slug: "bnf-x", entry_count: 1 }], pagination: { total: 1 } })
+  assert.deepEqual((await client().listDatasets(10, 0)).map((d) => d.dataset_id), ["113:3"])
 })

@@ -172,3 +172,16 @@ test("no diagnostic falls through to the distinctive-term probe", () => {
   // every word in one record. This is the case the probe was written for.
   assert.equal(refusalZeroResult([]), null)
 })
+
+test("a contract-shape BnF MCP failure rides isError and counts as a failure; a contract success does not", () => {
+  // SDS-1244: the new servers answer `isError` + `{ error: { … } }`, with no `success` key.
+  const rateLimited = {
+    content: JSON.stringify({ error: { message: "Rate limited", code: "upstream_unavailable", status_code: 429 } }),
+  }
+  assert.equal(toolCallErrored(true, rateLimited), true)
+
+  const contractPage = {
+    content: JSON.stringify({ results: [], pagination: { total: 0, count: 0, has_more: false, start_record: 1 } }),
+  }
+  assert.equal(toolCallErrored(false, contractPage), false)
+})
