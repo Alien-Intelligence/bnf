@@ -464,25 +464,20 @@ postgres:
       cpu: "2"
       memory: 2Gi
 
-  # Bundled mode, while moving the data to a managed instance (helm/DEPLOY.md,
-  # "Moving to a managed instance"). logicalReplication sets wal_level=logical,
-  # applied on the next Postgres restart. replicationEndpoint exposes the bundled
-  # Postgres to the subscriber at allowedCidr only (postgres-replication.yaml).
+  # Bundled mode: wal_level=logical. Kept on so the StatefulSet args stay as they
+  # are and Postgres is not restarted by a chart upgrade; set it to false at the
+  # next planned Postgres restart (nothing in the chart uses it any more).
   logicalReplication: true
-  replicationEndpoint:
-    enabled: true
-    # The subscriber's IP as a /32 (bnf-prod-database), required when enabled.
-    allowedCidr: 172.16.8.5/32
 
-  # External mode: the Scaleway managed instance bnf-prod-database, reached over
-  # the platform-prod Private Network. The password and CA live in the Scaleway
-  # secret below (not the app's bnf-demo-prod secret).
+  # External mode: a managed Postgres instance, set every field to use it (the
+  # render fails on any missing one). The password and CA come from the Scaleway
+  # secret named below, not from the app's own secret.
   external:
-    host: 172.16.8.5
+    host: ""
     port: 5432
     database: bnf_demo
     username: bnf_demo
-    scalewaySecretName: bnf-demo-prod-database
+    scalewaySecretName: ""
     passwordProperty: DATABASE_PASSWORD
     caProperty: DATABASE_CA
 

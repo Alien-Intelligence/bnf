@@ -1,6 +1,6 @@
 apiVersion: v2
 name: bnf-demo
-version: 0.21.8
+version: 0.21.9
 description: BnF Corpus Research — Alien Intelligence × BnF demo (Next.js app + ingest worker + BnF broker + Postgres)
 type: application
 # 0.9.0 — worker+broker hardening pass 2: pg-boss sliding-window fetch (the ~600/min
@@ -115,7 +115,7 @@ type: application
 # postgres.enabled. External mode reads a Scaleway managed instance over the
 # Private Network: DATABASE_URL is built by external-secrets from its own secret,
 # TLS verify-ca against the instance CA. Bundled mode gains logicalReplication and
-# a replicationEndpoint (NodePort, Local traffic policy, NetworkPolicy) to move the
+# a replication endpoint (NodePort, Local traffic policy, NetworkPolicy) to move the
 # data there. No image change.
 # 0.21.1 — app-only: read the datacluster MCP 0.3 contract (composite "cluster:dataset"
 # and "cluster:dataset:entry" ids). RAG search and full-text reads failed since the MCP
@@ -157,4 +157,8 @@ type: application
 # demo. Rate limiter: a page read weighs 2 and a periodical-issues call takes one extra
 # grant on the catalogue bucket (the contract server's extra BnF requests). Worker
 # (0.20.6) and broker (0.20.2) unchanged.
+# 0.21.9 — chart-only: the planned move to a managed Postgres instance was dropped, so
+# the replication endpoint (Service + NetworkPolicy) and the instance-specific external
+# defaults are removed. logicalReplication stays on until the next planned Postgres
+# restart. No image change.
 appVersion: "0.20.9"
