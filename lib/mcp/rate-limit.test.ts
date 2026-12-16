@@ -20,6 +20,7 @@ import {
   __bnfRateUsageForTests,
   __resetBnfRateLimiterForTests,
   acquireBnfMcp,
+  bnfMcpCallCost,
   bnfMcpCallWeight,
   isBnfMcpToolName,
   quotaSaturatedResult,
@@ -461,9 +462,46 @@ test("call weights count upstream requests, not MCP calls", () => {
   assert.deepEqual(bnfMcpCallWeight("bnf_get_document_text", { max_pages: 0 }), { ok: true, weight: 3 })
   assert.deepEqual(bnfMcpCallWeight("bnf_find_person", {}), { ok: true, weight: 3 })
   assert.deepEqual(bnfMcpCallWeight("bnf_find_work", {}), { ok: true, weight: 2 })
+  // Dual period (SDS-1244, 06 B3a): a page read is the old ALTO call or the contract's ALTO + manifest.
+  assert.deepEqual(bnfMcpCallWeight("bnf_get_page_text", {}), { ok: true, weight: 2 })
   for (const bad of ["150", 2.5, null, Number.NaN]) {
     assert.equal(bnfMcpCallWeight("bnf_get_document_text", { max_pages: bad }).ok, false, String(bad))
   }
+})
+
+test("bnf_get_periodical_issues also takes one grant on the catalogue API, never extra weight on the issues bucket", async () => {
+  assert.deepEqual(bnfMcpCallCost("bnf_get_periodical_issues", {}), {
+    ok: true,
+    grants: [
+      { api: BNF_API.ISSUES, weight: 1 },
+      { api: BNF_API.CATALOGUE, weight: 1 },
+    ],
+    total: 2,
+  })
+  assert.deepEqual(bnfMcpCallCost("bnf_search_catalogue", {}), { ok: true, grants: [{ api: BNF_API.CATALOGUE, weight: 1 }], total: 1 })
+  assert.equal(bnfMcpCallCost("bnf_get_document_text", { max_pages: "x" }).ok, false)
+
+  const { now, sleep } = fakeClock()
+  __resetBnfRateLimiterForTests({ ...PROD_RATES, now, sleep })
+  const grant = await acquireBnfMcp("bnf_get_periodical_issues", {}, undefined)
+  assert.ok(grant.ok)
+  assert.equal(__bnfRateUsageForTests(GLOBAL_LIMIT), 2, "both upstream requests count globally")
+  assert.equal(__bnfRateUsageForTests(BNF_API.ISSUES), 1)
+  assert.equal(__bnfRateUsageForTests(BNF_API.CATALOGUE), 1)
+  grant.release()
+  assert.equal(__bnfRateUsageForTests(GLOBAL_LIMIT), 0)
+  assert.equal(__bnfRateUsageForTests(BNF_API.CATALOGUE), 0)
+})
+
+test("a periodical-issues call shed on the catalogue bucket names it and gives back everything it held", async () => {
+  const { now, sleep } = fakeClock()
+  __resetBnfRateLimiterForTests({ ...PROD_RATES, catalogueRpm: 1, maxWaitMs: 1_000, now, sleep })
+  assert.ok((await acquireBnfMcp("bnf_search_catalogue", {}, undefined)).ok, "the catalogue's only slot is taken")
+  const before = { global: __bnfRateUsageForTests(GLOBAL_LIMIT), issues: __bnfRateUsageForTests(BNF_API.ISSUES) }
+  const shed = await acquireBnfMcp("bnf_get_periodical_issues", {}, undefined)
+  assert.ok(!shed.ok && shed.kind === "saturated" && shed.api === BNF_API.CATALOGUE)
+  assert.equal(__bnfRateUsageForTests(GLOBAL_LIMIT), before.global, "the global reservation was released")
+  assert.equal(__bnfRateUsageForTests(BNF_API.ISSUES), before.issues, "and so was the issues reservation")
 })
 
 test("tool names: the known set, and a bare or unknown bnf__ name stays BnF egress", () => {

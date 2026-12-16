@@ -178,6 +178,22 @@ const FIND_PERSON_WEIGHT = 3
 const FIND_WORK_WEIGHT = 2
 /** Every other tool makes one upstream request per call. */
 const SINGLE_REQUEST_WEIGHT = 1
+/**
+ * `bnf_get_page_text` (dual period, SDS-1244 / mcp-bnf plan 06 B3): the old
+ * server made one ALTO request; the contract server also reads the document
+ * title from the manifest (cached 1 h per ARK, so one manifest per newly read
+ * document). Weighted at the MAX of the two so the limiter never under-counts
+ * whichever server answers. Drops to SINGLE_REQUEST_WEIGHT with the old shape
+ * (plan 02 §4).
+ */
+const PAGE_TEXT_WEIGHT = 2
+/**
+ * `bnf_get_periodical_issues` (year mode) also looks the periodical's title up
+ * in the catalogue SRU (06 B3b): one request on ANOTHER BnF API than the tool's,
+ * so it is a second grant on the catalogue bucket, never extra weight on the
+ * issues bucket. The old server makes no such call; one grant is the max.
+ */
+const PERIODICAL_TITLE_LOOKUP_WEIGHT = 1
 
 function clamp(n: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, n))
@@ -208,6 +224,8 @@ export function bnfMcpCallWeight(tool: BnfMcpToolName, input: Record<string, unk
       }
       return { ok: true, weight: DOCUMENT_TEXT_FIXED_REQUESTS + clamp(raw, 1, DOCUMENT_TEXT_MAX_PAGES) }
     }
+    case BNF_MCP_TOOL.GET_PAGE_TEXT:
+      return { ok: true, weight: PAGE_TEXT_WEIGHT }
     case BNF_MCP_TOOL.FIND_PERSON:
       return { ok: true, weight: FIND_PERSON_WEIGHT }
     case BNF_MCP_TOOL.FIND_WORK:
@@ -215,6 +233,31 @@ export function bnfMcpCallWeight(tool: BnfMcpToolName, input: Record<string, unk
     default:
       return { ok: true, weight: SINGLE_REQUEST_WEIGHT }
   }
+}
+
+/** Upstream requests one MCP call makes on one BnF API. */
+export interface BnfApiGrant {
+  api: BnfApi
+  weight: number
+}
+
+/**
+ * The calls a tool makes on a BnF API OTHER than its own (`BNF_MCP_TOOL_API`),
+ * each taken as its own grant on that API's limiter. A tool absent here makes
+ * its whole weight on its own API.
+ */
+const BNF_MCP_EXTRA_GRANTS: Partial<Record<BnfMcpToolName, readonly BnfApiGrant[]>> = {
+  [BNF_MCP_TOOL.GET_PERIODICAL_ISSUES]: [{ api: BNF_API.CATALOGUE, weight: PERIODICAL_TITLE_LOOKUP_WEIGHT }],
+}
+
+/** What one MCP call costs: a grant per BnF API it reaches (its own first), and their sum on the global limiter. */
+export type BnfCallCost = { ok: true; grants: readonly BnfApiGrant[]; total: number } | { ok: false; error: string }
+
+export function bnfMcpCallCost(tool: BnfMcpToolName, input: Record<string, unknown>): BnfCallCost {
+  const own = bnfMcpCallWeight(tool, input)
+  if (!own.ok) return own
+  const grants: BnfApiGrant[] = [{ api: BNF_MCP_TOOL_API[tool], weight: own.weight }, ...(BNF_MCP_EXTRA_GRANTS[tool] ?? [])]
+  return { ok: true, grants, total: grants.reduce((sum, g) => sum + g.weight, 0) }
 }
 
 // ---------------------------------------------------------------------------
@@ -625,16 +668,17 @@ export async function acquireBnfMcp(
   signal: AbortSignal | undefined,
 ): Promise<BnfRateGrant> {
   const l = getLimiter()
-  const api = BNF_MCP_TOOL_API[tool]
-  const weight = bnfMcpCallWeight(tool, input)
-  if (!weight.ok) return { ok: false, kind: "invalid_input", error: weight.error }
-  const ceiling = Math.min(l.global.limit, l.byApi[api].limit)
-  if (weight.weight > ceiling) {
+  const cost = bnfMcpCallCost(tool, input)
+  if (!cost.ok) return { ok: false, kind: "invalid_input", error: cost.error }
+  const overweight = [{ limit: l.global.limit, weight: cost.total }, ...cost.grants.map((g) => ({ limit: l.byApi[g.api].limit, weight: g.weight }))].find(
+    (c) => c.weight > c.limit,
+  )
+  if (overweight !== undefined) {
     return {
       ok: false,
       kind: "invalid_input",
       error:
-        `Cet appel compte ${weight.weight} requêtes BnF, au-delà du quota de ${ceiling} par minute : ` +
+        `Cet appel compte ${overweight.weight} requêtes BnF, au-delà du quota de ${overweight.limit} par minute : ` +
         "il ne peut jamais passer. Réduis `max_pages`.",
     }
   }
@@ -644,43 +688,47 @@ export async function acquireBnfMcp(
   const take = async (
     name: BnfRateBucketName,
     from: SlidingWindowLimiter,
+    weight: number,
   ): Promise<{ ok: true; ticket: RateGrantTicket } | Extract<BnfRateGrant, { kind: "saturated" }>> => {
     try {
-      return { ok: true, ticket: await from.reserve(weight.weight, deadline, signal) }
+      return { ok: true, ticket: await from.reserve(weight, deadline, signal) }
     } catch (err) {
       if (!(err instanceof RateWaitTimeoutError)) throw err
       const waitedMs = Math.round(l.now() - start)
-      console.warn(
-        `[bnf-rate] saturated limit=${name} tool=${tool} weight=${weight.weight} waited=${waitedMs}ms — call not sent`,
-      )
+      console.warn(`[bnf-rate] saturated limit=${name} tool=${tool} weight=${weight} waited=${waitedMs}ms — call not sent`)
       return { ok: false, kind: "saturated", api: name, waitedMs }
     }
   }
 
-  const global = await take(GLOBAL_LIMIT, l.global)
-  if (!global.ok) return global
-  let perApi: Awaited<ReturnType<typeof take>>
-  try {
-    perApi = await take(api, l.byApi[api])
-  } catch (err) {
-    l.global.release(global.ticket)
-    throw err
+  // Global first, then each API in the tool's grant order (its own API first):
+  // every call takes them in this one order, and a tool with a second grant is
+  // the only one holding two API reservations, so no two calls wait on each
+  // other. Whatever is held is released on a shed or an abort.
+  const held: Array<{ from: SlidingWindowLimiter; ticket: RateGrantTicket }> = []
+  const releaseHeld = () => {
+    for (const h of held) h.from.release(h.ticket)
   }
-  if (!perApi.ok) {
-    l.global.release(global.ticket)
-    return perApi
+  const steps: Array<{ name: BnfRateBucketName; from: SlidingWindowLimiter; weight: number }> = [
+    { name: GLOBAL_LIMIT, from: l.global, weight: cost.total },
+    ...cost.grants.map((g) => ({ name: g.api, from: l.byApi[g.api], weight: g.weight })),
+  ]
+  for (const step of steps) {
+    let taken: Awaited<ReturnType<typeof take>>
+    try {
+      taken = await take(step.name, step.from, step.weight)
+    } catch (err) {
+      releaseHeld()
+      throw err
+    }
+    if (!taken.ok) {
+      releaseHeld()
+      return taken
+    }
+    held.push({ from: step.from, ticket: taken.ticket })
   }
-  const apiTicket = perApi.ticket
   // Sent now: the caller sends synchronously after this returns (or releases).
-  l.global.markSent(global.ticket)
-  l.byApi[api].markSent(apiTicket)
-  return {
-    ok: true,
-    release: () => {
-      l.global.release(global.ticket)
-      l.byApi[api].release(apiTicket)
-    },
-  }
+  for (const h of held) h.from.markSent(h.ticket)
+  return { ok: true, release: releaseHeld }
 }
 
 /**

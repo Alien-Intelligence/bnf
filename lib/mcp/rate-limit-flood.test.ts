@@ -222,7 +222,8 @@ test("8 CONCURRENT agents on two APIs: per-API AND global peaks hold while calls
   const sched = new VirtualScheduler()
   __resetBnfRateLimiterForTests({ ...RATES, now: sched.now, sleep: sched.sleep })
   const sent: Send[] = []
-  const limited = recordingRegistry(sent, sched.now, () => 1)
+  // Agents 0-3 read the catalogue (1 request a call); agents 4-7 read pages (2: ALTO + manifest, dual period).
+  const limited = recordingRegistry(sent, sched.now, (callId) => (Number(callId.slice(1).split("_")[0]) < 4 ? 1 : 2))
   const agent = async (id: number) => {
     let iteration = 0
     // Four agents pile up on the tight catalogue, a call every 15 s each â€”
@@ -258,9 +259,9 @@ test("8 CONCURRENT agents with heavy full-text reads stay under the IIIF quota Ã
     while (sched.t < SIMULATED_MS) {
       iteration += 1
       const key = `a${id}_${iteration}`
-      // Alternate a 202-request full-text read (200 pages) with single page reads.
+      // Alternate a 202-request full-text read (200 pages) with single page reads (2 each: ALTO + manifest, dual period).
       const heavy = (id + iteration) % 2 === 0
-      weights.set(key, heavy ? 202 : 1)
+      weights.set(key, heavy ? 202 : 2)
       await limited.dispatch(
         heavy ? "bnf__bnf_get_document_text" : "bnf__bnf_get_page_text",
         heavy ? { ark: "x", max_pages: 200 } : { ark: "x" },
