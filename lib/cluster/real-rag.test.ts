@@ -85,7 +85,7 @@ before(async () => {
   proto.vectorSearchChunks = async function (input) {
     chunkOffsets.push(input.offset ?? 0)
     const results = entryChunks(input.offset ?? 0)
-    return { results, total: results.length }
+    return { results, returned: results.length }
   }
 })
 after(async () => {
@@ -182,7 +182,7 @@ test("a hit of another dataset never reaches the agent or rag_get_text: the look
     chunk_text: "x",
     metadata: { ark: ARK, folio: 1 },
   }
-  proto.vectorSearchChunks = async () => ({ results: [foreignChunk], total: 1 })
+  proto.vectorSearchChunks = async () => ({ results: [foreignChunk], returned: 1 })
   proto.keywordSearch = async () => ({
     results: [{ entry_id: foreignChunk.entry_id, dataset_id: foreign, score: 1, metadata: { ark: ARK } }],
     pagination: { total: 1 },

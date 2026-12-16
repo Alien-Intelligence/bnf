@@ -94,14 +94,7 @@ function retryAfterMs(header: string | null): number | undefined {
  */
 function failureError(outcome: Extract<McpToolOutcome, { kind: "failed" }>, toolName: BnfMcpToolName): BnfMcpError {
   const status = outcome.statusCode ?? undefined
-  const detail =
-    outcome.shape === "text"
-      ? outcome.message.slice(0, MCP_DIAGNOSTIC_EXCERPT_CHARS)
-      : outcome.message.length > 0
-        ? outcome.message
-        : status !== undefined
-          ? `HTTP ${status}`
-          : "tool reported failure"
+  const detail = outcome.shape === "text" ? outcome.message.slice(0, MCP_DIAGNOSTIC_EXCERPT_CHARS) : outcome.message
   const message = `MCP ${toolName}: ${detail}`
 
   // A refusal carries `problems` and no status: the query never left the MCP.

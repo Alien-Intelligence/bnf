@@ -210,7 +210,7 @@ export const FakeRagRunner = {
 
     return {
       passages,
-      total: scored.length,
+      returned: passages.length,
       modelVersion: FAKE_RAG_MODEL_VERSION,
     }
   },

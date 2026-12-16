@@ -50,6 +50,10 @@ import type { DataclusterMcpTool } from "@/lib/mcp/tools"
 import type { DatasetId, EntryId } from "./composite-ids"
 import { withTimeout } from "@/lib/mcp/abort"
 import { withRetry } from "@/lib/mcp/retry"
+import { readMcpToolResult, type McpToolOutcome } from "@/lib/mcp/tool-result"
+
+/** A tool outcome that was read: the `malformed` ones are thrown as protocol errors where they are read. */
+type ReadableToolOutcome = Exclude<McpToolOutcome, { kind: "malformed" }>
 
 // ---------------------------------------------------------------------------
 // Error taxonomy (own — not the BnF MCP's)
@@ -155,19 +159,6 @@ function isTerminal(err: unknown): boolean {
 // ---------------------------------------------------------------------------
 
 /**
- * The mcp-datacluster success envelope, returned as a JSON string inside
- * `result.content[0].text`:
- *   success → { success: true,  data: <payload> }
- *   failure → { success: false, error: "…" }
- * A logical failure is delivered with HTTP 200, so it is detected from the body.
- */
-const dataclusterEnvelopeSchema = z.object({
-  success: z.boolean(),
-  data: z.unknown().optional(),
-  error: z.string().optional(),
-})
-
-/**
  * One dataset as returned by `datacluster_list_datasets` / `get_dataset`. Its
  * handle is the composite `dataset_id`; the MCP no longer carries an integer
  * `id` (see composite-ids.ts).
@@ -209,10 +200,33 @@ const dataclusterChunkSchema = z
   .loose()
 export type DataclusterChunk = z.infer<typeof dataclusterChunkSchema>
 
-const vectorSearchDataSchema = z
-  .object({ results: z.array(dataclusterChunkSchema), total: z.number().int().nonnegative() })
-  .loose()
-type VectorSearchData = z.infer<typeof vectorSearchDataSchema>
+/**
+ * `datacluster_vector_search_chunks`, read from either wire shape into one
+ * `{ results, returned }`. `returned` is the PAGE size, never a corpus count
+ * (03 DC3): the old envelope called it `data.total` (`total = len(results)`),
+ * the contract has no `total` and says `pagination.returned`. A contract answer
+ * without `pagination.returned` is malformed, never read as an envelope.
+ */
+const vectorSearchSchemas = {
+  envelope: z
+    .object({ results: z.array(dataclusterChunkSchema), total: z.number().int().nonnegative() })
+    .loose()
+    .transform(({ results, total }) => ({ results, returned: total })),
+  contract: z
+    .object({
+      results: z.array(dataclusterChunkSchema),
+      pagination: z
+        .object({
+          returned: z.number().int().nonnegative(),
+          /** Matches the MCP could not give a composite id: absent from `results`. */
+          unaddressable: z.number().int().nonnegative().optional(),
+        })
+        .loose(),
+    })
+    .loose()
+    .transform(({ results, pagination }) => ({ results, returned: pagination.returned })),
+}
+type VectorSearchData = z.output<typeof vectorSearchSchemas.contract>
 
 export interface VectorSearchChunksInput {
   query: string
@@ -326,6 +340,8 @@ const jsonRpcResultSchema = z
       .object({
         content: z.array(z.object({ type: z.string(), text: z.string() }).loose()).optional(),
         isError: z.boolean().optional(),
+        /** The contract servers send the result object here too (same JSON as the text block). */
+        structuredContent: z.record(z.string(), z.unknown()).optional(),
       })
       .loose(),
   })
@@ -389,7 +405,7 @@ export class DataclusterMcpClient {
     if (input.scoreThreshold !== undefined) args.score_threshold = input.scoreThreshold
     if (input.datasetIds !== undefined) args.dataset_ids = input.datasetIds
     if (input.entryIds !== undefined) args.entry_ids = input.entryIds
-    return this.callData(DATACLUSTER_MCP_TOOL.VECTOR_SEARCH_CHUNKS, args, vectorSearchDataSchema)
+    return this.callData(DATACLUSTER_MCP_TOOL.VECTOR_SEARCH_CHUNKS, args, vectorSearchSchemas)
   }
 
   /**
@@ -428,27 +444,33 @@ export class DataclusterMcpClient {
   // -------------------------------------------------------------------------
 
   /**
-   * Call a tool, unwrap the mcp-datacluster envelope, and parse its `data`
-   * with the payload's schema. A logical failure (`success: false`) is a
-   * DataclusterMcpError carrying the cluster's own message; an envelope or
-   * payload that breaks its contract is a DataclusterMcpProtocolError.
+   * Call a tool, read its result in either wire shape (lib/mcp/tool-result.ts), and
+   * parse the payload with its schema: the old envelope's `data` member, or the
+   * contract's result object (one schema when both read the same names, a pair
+   * when they differ). A logical failure in the old envelope (`success: false`) is
+   * a DataclusterMcpError carrying the cluster's own message (retryable, as
+   * before); a contract failure arrives with `isError` and is already terminal in
+   * `callTool`. A result or payload that breaks its contract is a
+   * DataclusterMcpProtocolError.
    */
-  private async callData<T>(tool: DataclusterMcpTool, args: unknown, schema: z.ZodType<T>): Promise<T> {
-    const envelope = dataclusterEnvelopeSchema.safeParse(await this.callTool(tool, args))
-    if (!envelope.success) {
-      throw new DataclusterMcpProtocolError(`${tool} returned a malformed envelope: ${envelope.error.message}`, envelope.error)
+  private async callData<T>(
+    tool: DataclusterMcpTool,
+    args: unknown,
+    schema: z.ZodType<T> | { envelope: z.ZodType<T>; contract: z.ZodType<T> },
+  ): Promise<T> {
+    const outcome = await this.callTool(tool, args)
+    if (outcome.kind === "failed") {
+      if (outcome.shape === "contract") {
+        // A root `error` object on a result without isError: still a failure, never data.
+        throw new DataclusterMcpToolError(`data-cluster MCP tool ${tool} failed: ${outcome.message}`)
+      }
+      throw new DataclusterMcpError(`${tool} failed: ${outcome.message}`)
     }
-    if (!envelope.data.success) {
-      throw new DataclusterMcpError(
-        envelope.data.error === undefined
-          ? `${tool} failed without an error message (envelope: ${JSON.stringify(envelope.data).slice(0, MCP_DIAGNOSTIC_EXCERPT_CHARS)})`
-          : `${tool} failed: ${envelope.data.error}`,
-      )
-    }
-    if (envelope.data.data === undefined) {
+    if (outcome.data === undefined) {
       throw new DataclusterMcpProtocolError(`${tool} returned success but no data`)
     }
-    const payload = schema.safeParse(envelope.data.data)
+    const shapeSchema = schema instanceof z.ZodType ? schema : schema[outcome.shape]
+    const payload = shapeSchema.safeParse(outcome.data)
     if (!payload.success) {
       throw new DataclusterMcpProtocolError(`${tool} returned a malformed payload: ${payload.error.message}`, payload.error)
     }
@@ -524,11 +546,12 @@ export class DataclusterMcpClient {
   }
 
   /**
-   * POST a JSON-RPC `tools/call`, with retry/backoff, and return the parsed
-   * `result.content[0].text` payload. Handles SSE and plain-JSON transports.
+   * POST a JSON-RPC `tools/call`, with retry/backoff, and return the outcome of
+   * reading its result (`ok` / soft `failed` / `malformed`; an `isError` result is
+   * thrown here as a terminal tool error). Handles SSE and plain-JSON transports.
    * An abort of the caller's signal is terminal: no retry, no backoff wait.
    */
-  private async callTool(name: DataclusterMcpTool, args: unknown): Promise<unknown> {
+  private async callTool(name: DataclusterMcpTool, args: unknown): Promise<ReadableToolOutcome> {
     // A stale session is recovered from ONCE per call: drop it, re-initialize
     // on the retry. A second rejection is not staleness.
     let sessionRenewed = false
@@ -607,21 +630,21 @@ export class DataclusterMcpClient {
         }
         const envelope = parsed.data
 
-        const contentText = envelope.result.content?.[0]?.text
-        // A tool-level error returns isError + a human-readable message as the
-        // content text (NOT the JSON success envelope). Surface that message
-        // verbatim — JSON.parsing it would mask it as "Unexpected token …".
-        if (envelope.result.isError) {
-          throw new DataclusterMcpToolError(
-            `data-cluster MCP tool ${name} failed: ${contentText ?? "(no message)"}`,
-          )
+        const outcome = readMcpToolResult({
+          isError: envelope.result.isError,
+          text: envelope.result.content?.[0]?.text,
+          structuredContent: envelope.result.structuredContent,
+        })
+        // A tool-level error (`isError`) is terminal and surfaces the server's own
+        // message: the contract's `error.message`, or the plain text of a
+        // protocol-level refusal. JSON.parsing it would mask it.
+        if (envelope.result.isError === true && outcome.kind === "failed") {
+          throw new DataclusterMcpToolError(`data-cluster MCP tool ${name} failed: ${outcome.message}`)
         }
-        if (contentText === undefined) {
-          throw new DataclusterMcpProtocolError(
-            `data-cluster MCP returned no text content for ${name}`,
-          )
+        if (outcome.kind === "malformed") {
+          throw new DataclusterMcpProtocolError(`data-cluster MCP returned a malformed result for ${name}: ${outcome.reason}`)
         }
-        return parseJson(contentText, `${name} result`)
+        return outcome
       },
       {
         attempts: DATACLUSTER_MCP_RETRY_ATTEMPTS,

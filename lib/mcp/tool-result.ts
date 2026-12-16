@@ -52,7 +52,7 @@ export interface McpToolResultInput {
   structuredContent?: unknown
 }
 
-const NO_MESSAGE = "tool reported failure"
+const NO_MESSAGE = "failed without an error message"
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
