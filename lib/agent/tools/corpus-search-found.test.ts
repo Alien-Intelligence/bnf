@@ -16,6 +16,8 @@ import { __resetBnfRateLimiterForTests } from "@/lib/mcp/rate-limit"
 import { createTestUser, createTestProject, createTestSession, deleteTestUser } from "@/lib/testing/fixtures"
 import { cleanupProject } from "@/lib/testing/project-cleanup"
 import { SESSION_SCOPE } from "@/models/sessions/schema"
+import { GALLICA_ITEM_URL } from "@/lib/constants"
+import { fullBnfArk } from "@/lib/validation/ark"
 import { corpusSearchTool } from "./buffer"
 import type { TurnScopedCtx } from "./registry-factory"
 
@@ -45,7 +47,7 @@ const contractHit = (ark: string, title: string) => ({
   id: ark,
   ark,
   title,
-  url: `https://gallica.bnf.fr/ark:/12148/${ark}`,
+  url: GALLICA_ITEM_URL(fullBnfArk(ark) ?? ark, 1),
   snippet: "…",
   source: "Gallica (BnF)",
   date: "1937",

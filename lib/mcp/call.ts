@@ -125,7 +125,7 @@ function parseJson(text: string, what: string): unknown {
   try {
     return JSON.parse(text)
   } catch (err) {
-    throw new BnfMcpError(`${what} is not JSON: ${text.slice(0, 120)}`, err)
+    throw new BnfMcpError(`${what} is not JSON: ${text.slice(0, MCP_DIAGNOSTIC_EXCERPT_CHARS)}`, err)
   }
 }
 

@@ -16,8 +16,8 @@ import type { ToolContext, ToolRegistry } from "@alien/chat-sdk/claude"
 import { callBnfTool } from "./call"
 import { BnfMcpQuotaSaturatedError } from "./errors"
 import { withBnfRateLimit } from "./rate-limited-registry"
-import { BNF_API, BNF_MCP_TOOL_API, __resetBnfRateLimiterForTests, isBnfMcpToolName } from "./rate-limit"
-import { bnfToolFromPrefixed } from "./tools"
+import { BNF_API, BNF_MCP_TOOL_API, __resetBnfRateLimiterForTests, bnfMcpCallWeight, isBnfMcpToolName } from "./rate-limit"
+import { bnfToolFromPrefixed, type BnfMcpToolName } from "./tools"
 
 const PROD_RATES = {
   globalRpm: 475,
@@ -32,6 +32,10 @@ const SIMULATED_MS = 5 * 60_000
 /** Model latency between two consecutive calls of one agent loop. */
 const THINK_MS = 250
 const AGENTS = 8 // the parent + 7 children
+/** In the two-API test, the agents (ids below this) that pile up on the tight catalogue bucket. */
+const CATALOGUE_AGENTS = 4
+/** `max_pages` of a heavy full-text read: mcp-bnf's cap. */
+const FULL_TEXT_PAGES = 200
 
 /** A raw (undecorated) registry recording the (fake) time of every call. */
 function stubRegistry(forwarded: number[], now: () => number): ToolRegistry<ToolContext> {
@@ -152,6 +156,13 @@ function recordingRegistry(sent: Send[], now: () => number, weightOf: (id: strin
   })
 }
 
+/** What the production limiter charges one call: the weight is never restated in this test. */
+function callWeight(tool: BnfMcpToolName, input: Record<string, unknown>): number {
+  const cost = bnfMcpCallWeight(tool, input)
+  if (!cost.ok) throw new Error(cost.error)
+  return cost.weight
+}
+
 function apiOf(prefixed: string): string {
   const raw = bnfToolFromPrefixed(prefixed)
   if (raw === null || !isBnfMcpToolName(raw)) throw new Error(`not a metered BnF tool: ${prefixed}`)
@@ -222,18 +233,22 @@ test("8 CONCURRENT agents on two APIs: per-API AND global peaks hold while calls
   const sched = new VirtualScheduler()
   __resetBnfRateLimiterForTests({ ...RATES, now: sched.now, sleep: sched.sleep })
   const sent: Send[] = []
-  // Agents 0-3 read the catalogue (1 request a call); agents 4-7 read pages (2: ALTO + manifest, dual period).
-  const limited = recordingRegistry(sent, sched.now, (callId) => (Number(callId.slice(1).split("_")[0]) < 4 ? 1 : 2))
+  // The first CATALOGUE_AGENTS read the catalogue; the rest read pages. Each call's weight is
+  // what the production limiter charges it, recorded under the call's key.
+  const weights = new Map<string, number>()
+  const limited = recordingRegistry(sent, sched.now, (callId) => weights.get(callId) ?? 0)
   const agent = async (id: number) => {
     let iteration = 0
     // Four agents pile up on the tight catalogue, a call every 15 s each â€”
     // each holds its global grant while it waits up to a minute for the API;
     // four keep the global limiter saturated through IIIF page reads.
-    const catalogue = id < 4
+    const catalogue = id < CATALOGUE_AGENTS
     while (sched.t < SIMULATED_MS) {
       iteration += 1
       const tool = catalogue ? "bnf__bnf_search_catalogue" : "bnf__bnf_get_page_text"
-      await limited.dispatch(tool, { query: "coiffure", ark: "x" }, ctx(), `a${id}_${iteration}`)
+      const key = `a${id}_${iteration}`
+      weights.set(key, callWeight(catalogue ? "bnf_search_catalogue" : "bnf_get_page_text", {}))
+      await limited.dispatch(tool, { query: "coiffure", ark: "x" }, ctx(), key)
       await sched.sleep(catalogue ? 15_000 : THINK_MS)
     }
   }
@@ -259,12 +274,15 @@ test("8 CONCURRENT agents with heavy full-text reads stay under the IIIF quota Ã
     while (sched.t < SIMULATED_MS) {
       iteration += 1
       const key = `a${id}_${iteration}`
-      // Alternate a 202-request full-text read (200 pages) with single page reads (2 each: ALTO + manifest, dual period).
+      // Alternate a full-text read of FULL_TEXT_PAGES pages with single page reads.
       const heavy = (id + iteration) % 2 === 0
-      weights.set(key, heavy ? 202 : 2)
+      weights.set(
+        key,
+        heavy ? callWeight("bnf_get_document_text", { max_pages: FULL_TEXT_PAGES }) : callWeight("bnf_get_page_text", {}),
+      )
       await limited.dispatch(
         heavy ? "bnf__bnf_get_document_text" : "bnf__bnf_get_page_text",
-        heavy ? { ark: "x", max_pages: 200 } : { ark: "x" },
+        heavy ? { ark: "x", max_pages: FULL_TEXT_PAGES } : { ark: "x" },
         ctx(),
         key,
       )
@@ -273,7 +291,7 @@ test("8 CONCURRENT agents with heavy full-text reads stay under the IIIF quota Ã
   }
   await sched.run(Promise.all(Array.from({ length: AGENTS }, (_, i) => agent(i))))
   const peak = peakPerMinute(sent)
-  assert.ok(sent.some((e) => e.weight === 202), "heavy calls were granted at all")
+  assert.ok(sent.some((e) => e.weight > FULL_TEXT_PAGES), "heavy calls were granted at all")
   assert.ok(peak <= IIIF_QUOTA * QUOTA_SHARE, `weighted IIIF peak ${peak}/min â‰¤ ${IIIF_QUOTA * QUOTA_SHARE}`)
 })
 
