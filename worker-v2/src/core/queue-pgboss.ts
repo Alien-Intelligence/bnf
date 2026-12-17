@@ -9,6 +9,8 @@
  *    fail the whole batch and pg-boss's retry fires per job.
  *  - `counts()` reads the `pgboss.job` table by state for the progress read-model.
  */
+import { setTimeout as delay } from "node:timers/promises";
+
 import PgBoss from "pg-boss";
 import { Client, Pool, type PoolConfig } from "pg";
 
@@ -62,6 +64,44 @@ const MAX_IDENTIFIER_LENGTH = 63;
  * cut off by it leaves an INVALID index, which the next start rebuilds.
  */
 const FETCH_ORDER_INDEX_BUILD_TIMEOUT_MS = 15 * 60_000;
+
+/** The session advisory lock every fetch-order index build takes. */
+const INDEX_BUILD_LOCK_KEY = `${PGBOSS_SCHEMA}.fetch_order_index`;
+const INDEX_BUILD_LOCK_POLL_MS = 250;
+
+async function indexState(client: Client, index: string): Promise<"absent" | "invalid" | "valid"> {
+  const { rows } = await client.query<{ valid: boolean }>(
+    `SELECT i.indisvalid AS valid
+     FROM pg_index i
+     JOIN pg_class c ON c.oid = i.indexrelid
+     JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = $1 AND c.relname = $2`,
+    [PGBOSS_SCHEMA, index],
+  );
+  const row = rows[0];
+  if (row === undefined) return "absent";
+  return row.valid ? "valid" : "invalid";
+}
+
+/**
+ * Take the build lock by trying, never by waiting in Postgres: a statement
+ * blocked on the lock holds a snapshot, and the CREATE INDEX CONCURRENTLY of the
+ * worker that has the lock waits for every older snapshot to end, so the two
+ * would deadlock. Bounded by one build's own ceiling.
+ */
+async function lockIndexBuilds(client: Client): Promise<void> {
+  const deadline = Date.now() + FETCH_ORDER_INDEX_BUILD_TIMEOUT_MS;
+  for (;;) {
+    const { rows } = await client.query<{ locked: boolean }>("SELECT pg_try_advisory_lock(hashtext($1)) AS locked", [
+      INDEX_BUILD_LOCK_KEY,
+    ]);
+    if (rows[0]?.locked === true) return;
+    if (Date.now() >= deadline) {
+      throw new Error(`PgBossQueue: another worker held the index build lock for ${FETCH_ORDER_INDEX_BUILD_TIMEOUT_MS} ms`);
+    }
+    await delay(INDEX_BUILD_LOCK_POLL_MS);
+  }
+}
 
 /** The policy a caller declares, with the transport's chosen defaults filled in. */
 function toPolicy(opts: QueuePolicyOpts): QueuePolicy {
@@ -221,7 +261,8 @@ export class PgBossQueue implements QueueClient {
    * cannot run in a transaction (no SET LOCAL), the pool's statement_timeout
    * would cut a large build, and a session SET on a pooled connection would
    * outlive this call. An INVALID index (a build that failed earlier) is dropped
-   * and rebuilt. A session advisory lock keeps replicas from building it twice.
+   * and rebuilt. One session advisory lock for every fetch-order build lets one
+   * worker build at a time: the others then find the index valid.
    */
   private async ensureFetchOrderIndex(queue: string): Promise<void> {
     const client = new Client({ ...this.poolConfig, statement_timeout: FETCH_ORDER_INDEX_BUILD_TIMEOUT_MS });
@@ -240,19 +281,14 @@ export class PgBossQueue implements QueueClient {
       if (index.length > MAX_IDENTIFIER_LENGTH) {
         throw new Error(`PgBossQueue: index name ${index} is over ${MAX_IDENTIFIER_LENGTH} characters`);
       }
+      if ((await indexState(client, index)) === "valid") return;
+
       const schema = client.escapeIdentifier(PGBOSS_SCHEMA);
-      await client.query("SELECT pg_advisory_lock(hashtext($1))", [index]);
+      await lockIndexBuilds(client);
       try {
-        const existing = await client.query<{ valid: boolean }>(
-          `SELECT i.indisvalid AS valid
-           FROM pg_index i
-           JOIN pg_class c ON c.oid = i.indexrelid
-           JOIN pg_namespace n ON n.oid = c.relnamespace
-           WHERE n.nspname = $1 AND c.relname = $2`,
-          [PGBOSS_SCHEMA, index],
-        );
-        if (existing.rows[0]?.valid === true) return;
-        if (existing.rows.length === 1) {
+        const state = await indexState(client, index);
+        if (state === "valid") return;
+        if (state === "invalid") {
           await client.query(`DROP INDEX CONCURRENTLY ${schema}.${client.escapeIdentifier(index)}`);
         }
         await client.query(
@@ -261,7 +297,7 @@ export class PgBossQueue implements QueueClient {
            WHERE state < ${client.escapeLiteral(FETCHABLE_BELOW_STATE)}`,
         );
       } finally {
-        await client.query("SELECT pg_advisory_unlock(hashtext($1))", [index]);
+        await client.query("SELECT pg_advisory_unlock(hashtext($1))", [INDEX_BUILD_LOCK_KEY]);
       }
     } finally {
       await client.end();
