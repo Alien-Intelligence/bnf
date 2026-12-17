@@ -95,6 +95,20 @@ config:
     grapheRpm: 47       # data.bnf.fr SPARQL (graphe): 50/min
     maxWaitMs: 15000    # bounded wait before a call is shed with « quota saturé »; 1..60000 (checked at render and at boot)
 
+  # Monthly usage push to the Alien platform (WP16). Rendered as the app's
+  # BNF_BILLING JSON (lib/env.ts parses it strictly at boot). EVERY key is
+  # required — no defaults; a missing key fails the render naming it.
+  #   pushEnabled      true → PLATFORM_USAGE_REPORT_TOKEN is pulled into -app-creds
+  #                    and the app refuses to boot without it; false → no token.
+  #   platformApiUrl   https URL of the platform API the push calls.
+  #   pushStartHourUtc integer 0..23, UTC hour the monthly push starts.
+  #   requestTimeoutMs integer 1..120000, timeout of every platform call.
+  billing:
+    pushEnabled: false
+    platformApiUrl: https://api.alien.club
+    pushStartHourUtc: 3
+    requestTimeoutMs: 30000
+
   # Data-cluster MCP — research RAG (Rechercher), required when clusterMode=real.
   # The research agent's rag_query tool queries this over dataset `bnf-<projectId>`.
   # Prod tenant bnf-corpus-demo-1784645041754 (cluster 113), migrated 2026-07-22.
@@ -542,6 +556,8 @@ secrets:
   langfuseSecretKeyProperty: LANGFUSE_SECRET_KEY
   # OpenRouter API key — only pulled when config.agentProvider == "openrouter".
   openrouterApiKeyProperty: OPENROUTER_API_KEY
+  # Platform usage-report token — only pulled when config.billing.pushEnabled is true.
+  platformUsageReportTokenProperty: PLATFORM_USAGE_REPORT_TOKEN
 
   # --- Alien Auth (Authentik) SSO credentials ---
   # The `demo-bnf` application's AUTHENTIK_CLIENT_ID / AUTHENTIK_CLIENT_SECRET,
