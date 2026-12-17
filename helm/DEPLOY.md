@@ -156,7 +156,7 @@ Property names are configurable in `values.yaml` under `secrets.*Property`.
 
 ```bash
 cd datastreaming-demos/bnf
-npx tsc --noEmit     # 0 errors
+npm run typecheck    # 0 errors (app); also in worker-v2/ and broker/
 npm run lint         # 0 errors
 # The chart's own checks (the BnF rate margin, required values) run in
 # `helm template`, NOT in `helm lint` — lint logs a template `fail` at INFO and
@@ -164,17 +164,28 @@ npm run lint         # 0 errors
 helm template t helm/bnf-demo-chart > /dev/null
 ```
 
-### 2. Version bump
+### 2. Versions (never bump by hand)
 
-Bump the same version everywhere (keep them in sync):
+Versions are set after merge by the release bot (post-merge versioning, SDS-1058),
+from the Conventional Commit messages of the merge request: `feat` is a minor,
+anything else a patch, `!` a major (rare). Do not edit a version on a feature branch.
 
-```
-1. bnf/package.json + package-lock.json         — "version" (root entries)
-2. bnf/helm/bnf-demo-chart/values.yaml           — image.tag
-3. bnf/helm/bnf-demo-chart/values.yaml           — worker.image.tag
-4. bnf/helm/bnf-demo-chart/values.yaml           — broker.image.tag
-5. bnf/helm/bnf-demo-chart/Chart.yaml            — version + appVersion
-```
+Release units, each with its own version and tag:
+
+| Unit | Version lives in |
+|---|---|
+| app | `package.json` |
+| worker | `worker-v2/package.json` |
+| broker | `broker/package.json` |
+| chart | `helm/bnf-demo-chart/Chart.yaml` |
+
+The chart history is in `helm/bnf-demo-chart/CHANGELOG.md`.
+
+Image tags reach the environments through the CI pipeline (`.gitlab-ci.yml`): its
+gitops-update job writes the new tags into k8s-charts `versions.yaml` for dev and
+staging. Prod stays the manual Helm release described below until the January
+ArgoCD adoption; for it, the image tags in `values.yaml` are still set by hand
+when a release is cut.
 
 ### 3. Build and push the images
 
@@ -201,27 +212,13 @@ docker build -t rg.fr-par.scw.cloud/ns-data-streaming/bnf-demo-broker:<tag> brok
 docker push     rg.fr-par.scw.cloud/ns-data-streaming/bnf-demo-broker:<tag>
 ```
 
-### 4. Apply the ArgoCD application (first install only)
+### 4. Deploy
 
-```bash
-kubectl --context platform-prod apply -f helm/argocd-application.yaml
-```
+Prod is the manual Helm release (`helm upgrade --install`, see "Install / upgrade"
+below); there is no ArgoCD application for it yet. Upgrade with the image tags set
+in `values.yaml`, then verify startup.
 
-### 5. Push to git → ArgoCD auto-sync
-
-```bash
-git push origin main
-```
-
-`bnf-demo-prod` has `automated.selfHeal: true`. Force immediate pickup:
-
-```bash
-kubectl --context platform-prod \
-  annotate application bnf-demo-prod -n argocd \
-  argocd.argoproj.io/refresh=hard --overwrite
-```
-
-### 6. Verify startup
+### 5. Verify startup
 
 ```bash
 kubectl --context platform-prod logs -n bnf deploy/bnf-demo-prod --tail=30
@@ -340,10 +337,15 @@ and that signing in again asks for credentials.
 
 ### Adopting into ArgoCD later
 
-Commit the chart to `datastreaming-demos` `main`, push, then
-`kubectl apply -f helm/argocd-application.yaml`. ArgoCD adopts the existing
-resources; the `ignoreDifferences` block on the two generated Secrets keeps
-their values from being rotated on the first sync. (A Helm release and an Argo
+There is no ArgoCD Application manifest in this repo yet; it is written at adoption
+(the January ArgoCD adoption). ArgoCD then adopts the
+existing resources. Its Application MUST carry an `ignoreDifferences` block on the
+`/data` of the two generated Secrets (`bnf-demo-prod-postgres`, `bnf-demo-prod-app`)
+together with the sync option `RespectIgnoreDifferences=true`: ArgoCD renders the
+chart without cluster access, so the chart's `lookup`-based preservation of the
+generated passwords does not work and every sync would otherwise rotate
+`POSTGRES_PASSWORD`, `BETTER_AUTH_SECRET` and `JOB_CALLBACK_SECRET`. First install
+still creates them with random values. (A Helm release and an Argo
 app managing the same resources can coexist, but pick one as the source of
 truth to avoid churn.)
 
@@ -558,8 +560,9 @@ backfilled automatically — no manual step:
 | `-2` | ConfigMaps, ExternalSecrets, generated Secrets (app + postgres) |
 | `0` | Postgres StatefulSet + Service, app + worker Deployments + Services, Gateway, VirtualService, Certificate |
 
-`argocd-application.yaml` adds `ignoreDifferences` + `RespectIgnoreDifferences`
-on the two generated Secrets so syncs don't rotate the kept passwords/secrets.
+The ArgoCD Application must add `ignoreDifferences` + `RespectIgnoreDifferences`
+on the two generated Secrets so syncs don't rotate the kept passwords/secrets
+(see "Adopting into ArgoCD later").
 
 ---
 
