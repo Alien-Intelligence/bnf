@@ -6,6 +6,14 @@ import { z } from "zod"
 // ---------------------------------------------------------------------------
 
 /**
+ * Upper bound on READINESS_DB_TIMEOUT_MS. The readiness probe's own
+ * timeoutSeconds must exceed the DB bound or kubelet gives up first and the
+ * route never gets to answer 503; 10 s is the pool's connection ceiling
+ * (DB_CONNECTION_TIMEOUT_MS), past which a bound adds nothing.
+ */
+export const READINESS_DB_TIMEOUT_MS_CEILING = 10_000
+
+/**
  * The boot env schema. Exported for lib/env.test.ts ONLY — the app reads the
  * parsed `env` below, never this schema.
  */
@@ -15,6 +23,15 @@ export const bootEnvSchema = z.object({
   BETTER_AUTH_URL: z.string().url(),
   ANTHROPIC_API_KEY: z.string().min(1),
   APP_URL: z.string().url(),
+  // Wall-clock bound (ms) on the readiness route's `SELECT 1` (GET /api/readyz):
+  // past it the route answers 503 instead of hanging the kubelet probe. REQUIRED,
+  // no default (CLAUDE_ERROR_PATTERNS §9/§14): the chart renders it from
+  // `config.readinessDbTimeoutMs`. Digits only, 1..READINESS_DB_TIMEOUT_MS_CEILING.
+  READINESS_DB_TIMEOUT_MS: z
+    .string()
+    .regex(/^\d+$/, "must be a whole number of milliseconds")
+    .transform(Number)
+    .pipe(z.number().int().min(1).max(READINESS_DB_TIMEOUT_MS_CEILING)),
   // Not read by the app: ingest callbacks are signed with a per-job secret
   // generated at submit time and stored on ingest_job.callback_secret
   // (IngestService.submit, app/api/internal/ingest/[job_id]/progress). The

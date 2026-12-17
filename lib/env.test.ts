@@ -5,7 +5,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 
-import { bootEnvSchema } from "@/lib/env"
+import { bootEnvSchema, READINESS_DB_TIMEOUT_MS_CEILING } from "@/lib/env"
 
 /** The required vars only — no broker, no MCP, no SSO. */
 const validBase = {
@@ -15,6 +15,7 @@ const validBase = {
   ANTHROPIC_API_KEY: "test-key",
   APP_URL: "http://localhost:3000",
   BNF_API_BASE_URL: "https://openapiproext.bnf.fr",
+  READINESS_DB_TIMEOUT_MS: "2000",
 }
 const PRESENTATION = "https://openapiproext.bnf.fr/presentation/iiif/gallica/1.0.0"
 
@@ -41,4 +42,20 @@ test("no broker, no Presentation base: boots (the dev path resolves via the unga
 
 test("a malformed Presentation base is refused even without a broker", () => {
   assert.equal(bootEnvSchema.safeParse({ ...validBase, BNF_IIIF_PRESENTATION_BASE_URL: "not a url" }).success, false)
+})
+
+test("READINESS_DB_TIMEOUT_MS is required: no default bound on the DB ping", () => {
+  const { READINESS_DB_TIMEOUT_MS: _omitted, ...withoutTimeout } = validBase
+  const parsed = bootEnvSchema.safeParse(withoutTimeout)
+  assert.equal(parsed.success, false)
+  assert.ok(parsed.error?.issues.some((i) => i.path.join(".") === "READINESS_DB_TIMEOUT_MS"))
+})
+
+test("READINESS_DB_TIMEOUT_MS parses to a number and rejects empty, zero, non-numeric and over-ceiling", () => {
+  const parsed = bootEnvSchema.safeParse(validBase)
+  assert.equal(parsed.data?.READINESS_DB_TIMEOUT_MS, 2000)
+  for (const bad of ["", "0", "abc", "2s", "-5", "1.5", String(READINESS_DB_TIMEOUT_MS_CEILING + 1)]) {
+    const result = bootEnvSchema.safeParse({ ...validBase, READINESS_DB_TIMEOUT_MS: bad })
+    assert.equal(result.success, false, `"${bad}" must be refused`)
+  }
 })
