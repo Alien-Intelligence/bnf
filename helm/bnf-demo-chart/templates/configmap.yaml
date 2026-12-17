@@ -10,10 +10,15 @@ metadata:
 data:
   BETTER_AUTH_URL: {{ .Values.config.publicUrl | quote }}
   APP_URL: {{ .Values.config.publicUrl | quote }}
-  # Bound on the readiness route's database ping (app/api/readyz). It must be
-  # shorter than the readiness probe's own timeout, or kubelet gives up before
-  # the route can answer 503.
-  {{- if ge (int .Values.config.readinessDbTimeoutMs) (mul (int .Values.readinessProbe.timeoutSeconds) 1000) }}
+  # Bound on the readiness route's database ping (app/api/readyz). The app refuses
+  # to boot outside 1..10000 ms (READINESS_DB_TIMEOUT_MS_CEILING in lib/env.ts), and
+  # the bound must be shorter than the readiness probe's own timeout, or kubelet
+  # gives up before the route can answer 503.
+  {{- $readyMs := int .Values.config.readinessDbTimeoutMs }}
+  {{- if or (lt $readyMs 1) (gt $readyMs 10000) }}
+  {{- fail "config.readinessDbTimeoutMs must be between 1 and 10000 (the app's boot ceiling, lib/env.ts)" }}
+  {{- end }}
+  {{- if ge $readyMs (mul (int .Values.readinessProbe.timeoutSeconds) 1000) }}
   {{- fail "config.readinessDbTimeoutMs must be below readinessProbe.timeoutSeconds * 1000" }}
   {{- end }}
   READINESS_DB_TIMEOUT_MS: {{ required "config.readinessDbTimeoutMs is required" .Values.config.readinessDbTimeoutMs | quote }}
