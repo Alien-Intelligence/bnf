@@ -22,6 +22,7 @@ import { OCR_SYNC_BODY_READ_MS, OCR_SYNC_DEADLINE_MS } from "./live/ocr-quality-
 import { PgRunStore } from "./domain/run-store-pg.js";
 import { TerminalEmitter } from "./live/progress-callback.js";
 import { CompletionMonitor } from "./live/completion-monitor.js";
+import { QueueDepthReporter } from "./live/queue-depth.js";
 import { Reconciler } from "./live/reconciler.js";
 import { startServer } from "./server.js";
 import { SHUTDOWN_BUDGETS, shutdownWorker } from "./shutdown.js";
@@ -76,6 +77,11 @@ async function main(): Promise<void> {
   );
   reconciler.start();
 
+  // The queue_depth heartbeat (live/queue-depth.ts): one event per interval, zero
+  // counts included — its absence is what the worker-silent alert fires on.
+  const queueDepth = new QueueDepthReporter(queue, log, cfg.queueDepthIntervalMs);
+  queueDepth.start();
+
   // The app↔worker HTTP ingress: POST /ingest (open a run + seed) + GET
   // /progress/:runId (the Ingérer poll read-model) + cancel + health.
   const server = await startServer(
@@ -103,6 +109,7 @@ async function main(): Promise<void> {
     iiif,
     mistralEnabled: cfg.mistralEnabled,
     reconcilerIntervalMs: cfg.reconcilerIntervalMs,
+    queueDepthIntervalMs: cfg.queueDepthIntervalMs,
     ocrBackfillEnabled: cfg.ocrBackfill.enabled,
     ocrBackfillConcurrency: cfg.ocrBackfill.concurrency,
     ocrBackfillRetryFailedAfterMs: cfg.ocrBackfill.retryFailedAfterMs,
@@ -120,6 +127,7 @@ async function main(): Promise<void> {
         log,
         stopIntake: async () => {
           reconciler.stop();
+          queueDepth.stop();
           await new Promise<void>((r) => server.close(() => r()));
         },
         pipeline,
