@@ -263,6 +263,10 @@ worker:
     # fails the app job on its own ~30min ceiling, so this is well past that
     # (dead-callback give-up item, ai-memories/tech/repos/bnf/ingest-hardening).
     reconcilerMaxCallbackFailures: "120"
+    # Cadence of the `queue_depth` log event, which is also the worker heartbeat
+    # (worker-v2/src/live/queue-depth.ts). The worker-silent alert window is built
+    # on it: change both together.
+    queueDepthIntervalMs: "60000"
     # Per-folio fetch timeout (ms). 135s sits just ABOVE the broker's 120s upstream
     # timeout so the broker's own classifiable timeout fires first, instead of the
     # worker aborting the broker mid-flight (which logged opaque "operation was
