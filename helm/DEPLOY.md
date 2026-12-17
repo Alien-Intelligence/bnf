@@ -139,6 +139,7 @@ ExternalSecrets project the subsets each workload needs.
 | `ANTHROPIC_API_KEY` | app | Claude agent loops |
 | `BNF_MCP_TOKEN` | app | BnF MCP (corpus building) |
 | `CLUSTER_BEARER_TOKEN` | app + worker | data-cluster auth (RAG read + register write) |
+| `MAIL_SERVICE_ACCOUNT_KEY` | app | Gmail API service account key (JSON, one line) for transactional email; required, the app refuses to boot without it |
 | `LANGFUSE_SECRET_KEY` | app | optional — only if `config.langfusePublicKey` set |
 | `SCW_S3_ACCESS_KEY` / `SCW_S3_SECRET_KEY` | worker | Scaleway Object Storage (blob) |
 | `SCW_API_KEY` | worker | Scaleway GenAI (Holo2 vision) |
@@ -252,7 +253,7 @@ version:
 
 ```bash
 # secret.json = {"ANTHROPIC_API_KEY":"…","BNF_MCP_TOKEN":"…","CLUSTER_BEARER_TOKEN":"…",
-#   "LANGFUSE_SECRET_KEY":"…","SCW_S3_ACCESS_KEY":"…","SCW_S3_SECRET_KEY":"…",
+#   "MAIL_SERVICE_ACCOUNT_KEY":"{\"client_email\":…,\"private_key\":…}","LANGFUSE_SECRET_KEY":"…","SCW_S3_ACCESS_KEY":"…","SCW_S3_SECRET_KEY":"…",
 #   "SCW_API_KEY":"…","GOOGLE_AI_API_KEY":"…","RUNPOD_API_KEY":"…"}
 
 SECRET_ID=$(scw secret secret create name=bnf-demo-prod \
@@ -357,6 +358,7 @@ truth to avoid churn.)
 | `config.publicUrl` | Public host (BETTER_AUTH_URL + APP_URL) | `https://bnf.demo.alien.club` |
 | `config.clusterMode` | `real` → worker + datacluster RAG; `fake` → in-process fixtures | `real` |
 | `config.bnfMcpUrl` | BnF MCP endpoint | `https://bnf.mcp.alien.club/mcp` |
+| `config.mail.{senderAddress,senderName,replyTo,delegatedUser,sendTimeoutMs}` | Transactional email (rendered into `BNF_MAIL`, every key required; `sendTimeoutMs` is a whole number in 1..60000). `delegatedUser` is the Workspace user the service account impersonates; `senderAddress` must be it or one of its aliases. The key is the `MAIL_SERVICE_ACCOUNT_KEY` secret property | `noreply@alien.club`, 15000 ms |
 | `config.dataclusterMcpUrl` | RAG MCP endpoint (real mode) | (alpha) |
 | `config.langfusePublicKey` | Enables Langfuse tracing when set | `""` |
 | `worker.enabled` | Deploy the ingest worker | `true` |
