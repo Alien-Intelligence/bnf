@@ -10,7 +10,7 @@
 // header (lines 34-114).
 //
 // Inside a project it is mounted once, by LayoutWorkspaceProjectShell under
-// app/[locale]/projects/[projectId]/layout.tsx, from server data
+// app/[locale]/(workspace)/projects/[projectId]/layout.tsx, from server data
 // (lib/authz/workspace-header.ts): the step list, the share button and the
 // admin link come from the same predicates the routes and pages enforce.
 //
@@ -19,23 +19,22 @@
 // (next-intl's client useTranslations is used, provided by
 // NextIntlClientProvider in the layout).
 
-import Image from "next/image"
 import { ShieldUser } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { Link } from "@/i18n/navigation"
-import { BRAND_ASSET, ROUTES } from "@/lib/constants"
+import { ROUTES } from "@/lib/constants"
 import type {
   WorkspaceHeaderProject,
   WorkspaceHeaderViewer,
 } from "@/lib/authz/workspace-header"
 import { LayoutWorkspaceStepNav } from "./step-nav"
 import { LayoutWorkspaceProjectNav } from "./project-nav"
-import { LayoutWorkspaceLangToggle } from "./lang-toggle"
+import { LayoutSharedBrandLogos } from "@/components/layouts/shared/brand-logos"
+import { LayoutSharedLangToggle } from "@/components/layouts/shared/lang-toggle"
 import { WorkspaceHealthStatus } from "./health-status"
 import { ButtonAuthSignOut } from "@/components/buttons/auth/sign-out"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { buttonVariants } from "@/components/ui/button"
-import { Separator } from "@/components/ui/separator"
 
 type HeaderUser = Pick<WorkspaceHeaderViewer, "name" | "email">
 
@@ -83,7 +82,6 @@ function AppVersion() {
 
 export function LayoutWorkspaceHeader({ viewer, project }: LayoutWorkspaceHeaderProps) {
   const t = useTranslations("nav")
-  const tBrand = useTranslations("brand")
 
   return (
     <header className="relative z-20 flex h-14 shrink-0 items-center justify-between gap-4 border-b bg-background/85 px-4.5 backdrop-blur-md">
@@ -93,25 +91,9 @@ export function LayoutWorkspaceHeader({ viewer, project }: LayoutWorkspaceHeader
           href={ROUTES.projects}
           title={t("homeLink")}
           aria-label={t("homeLink")}
-          className="flex items-center gap-3 rounded-md opacity-90 outline-none transition-opacity hover:opacity-100 focus-visible:ring-3 focus-visible:ring-ring/50"
+          className="flex shrink-0 items-center gap-3 rounded-md opacity-90 outline-none transition-opacity hover:opacity-100 focus-visible:ring-3 focus-visible:ring-ring/50"
         >
-          <Image
-            src={BRAND_ASSET.ALIEN_LOGO.src}
-            alt={tBrand("alien")}
-            width={BRAND_ASSET.ALIEN_LOGO.width}
-            height={BRAND_ASSET.ALIEN_LOGO.height}
-            priority
-            className="h-4.5 w-auto"
-          />
-          <Separator orientation="vertical" className="data-vertical:h-6.5 data-vertical:self-center" />
-          <Image
-            src={BRAND_ASSET.BNF_LOGO.src}
-            alt={tBrand("bnf")}
-            width={BRAND_ASSET.BNF_LOGO.width}
-            height={BRAND_ASSET.BNF_LOGO.height}
-            priority
-            className="h-5 w-auto"
-          />
+          <LayoutSharedBrandLogos />
         </Link>
         {project && <LayoutWorkspaceProjectNav project={project} />}
       </div>
@@ -134,7 +116,7 @@ export function LayoutWorkspaceHeader({ viewer, project }: LayoutWorkspaceHeader
             <ShieldUser className="size-4" />
           </Link>
         )}
-        <LayoutWorkspaceLangToggle />
+        <LayoutSharedLangToggle />
         <WorkspaceHealthStatus />
         {/* An avatar, not a menu: it opens nothing, so it says who is signed in
             rather than claiming to be a « Menu utilisateur ». */}

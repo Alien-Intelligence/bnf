@@ -4,8 +4,7 @@ import { NextIntlClientProvider } from "next-intl"
 import { getMessages, setRequestLocale } from "next-intl/server"
 import { notFound } from "next/navigation"
 import { routing } from "@/i18n/routing"
-import { QueryProvider } from "@/components/providers/query"
-import { ThinkingProvider } from "@/components/providers/thinking"
+import { env } from "@/lib/env"
 // chat-sdk structural styles first, so globals.css's "BnF palette bridge"
 // (the `--chat-sdk-*` overrides) wins the cascade.
 import "@alien/chat-sdk/react/styles.css"
@@ -22,6 +21,7 @@ const geistMono = Geist_Mono({
 })
 
 export const metadata: Metadata = {
+  metadataBase: new URL(env.APP_URL),
   title: "BnF Corpus Research",
   description: "Alien Intelligence × BnF — Espace de recherche sur corpus",
 }
@@ -54,9 +54,7 @@ export default async function LocaleLayout({
     >
       <body className="min-h-full flex flex-col">
         <NextIntlClientProvider messages={messages}>
-          <QueryProvider>
-            <ThinkingProvider>{children}</ThinkingProvider>
-          </QueryProvider>
+          {children}
         </NextIntlClientProvider>
       </body>
     </html>
