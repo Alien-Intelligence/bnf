@@ -18,6 +18,8 @@ import { workspaceStepsFor } from "@/lib/authz/workspace-steps"
 import { ProjectPolicy } from "./policy"
 import { CORPUS_VERSION_STATUS } from "@/models/corpus/schema"
 import { USER_ROLE, type PolicyUser } from "@/models/users/schema"
+import { GroupQueries } from "@/models/groups/queries"
+import { UserQueries } from "@/models/users/queries"
 import { ProjectQueries } from "./queries"
 import {
   shareWithGroup,
@@ -346,16 +348,15 @@ export class ProjectSharingService {
     // foreign group answer the same refusal, so the endpoint is no oracle for
     // which group ids exist. Admins manage every group (GroupPolicy.manage,
     // GroupPolicy.view), so they may share into any of them.
-    const granter = await prisma.user.findUnique({
-      where: { id: granterId },
-      select: {
-        role: true,
-        groupMemberships: { where: { groupId: input.groupId }, select: { groupId: true } },
-      },
-    })
+    // A fresh read of the granter, not the request's PolicyUser: this check must
+    // hold for any caller of the service, and a stale snapshot is no authority.
+    const [granter, granterGroupIds] = await Promise.all([
+      UserQueries.get(granterId),
+      GroupQueries.groupIdsForUser(granterId),
+    ])
     const mayShareInto =
       granter !== null &&
-      (granter.role === USER_ROLE.ADMIN || granter.groupMemberships.length > 0)
+      (granter.role === USER_ROLE.ADMIN || granterGroupIds.includes(input.groupId))
     if (!mayShareInto) throw new NotGroupMemberError(input.groupId)
 
     const group = await prisma.group.findUnique({

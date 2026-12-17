@@ -221,6 +221,9 @@ A level change on an existing grant is the same upsert and the same rule.
 non-member learns nothing about which group ids exist. Revoking needs no
 membership: it only narrows access, and the owner may always do that.
 
+Grants an owner made stay in place after the owner leaves the group; only a
+revoke removes them.
+
 ⛔ **Forbidden**: a share that checks the group exists but not who is sharing.
 
 ## "May I open it" is not "is it mine" ⛔

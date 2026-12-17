@@ -19,15 +19,10 @@ import { cleanupProject } from "@/lib/testing/project-cleanup"
 import { POST as shareRoute } from "@/app/api/projects/[id]/shares/route"
 import { DELETE as unshareRoute } from "@/app/api/projects/[id]/shares/[gid]/route"
 
-let owner: User
-let admin: User
-let editor: User
-let project: Project
-let ownGroupId: string
-let foreignGroupId: string
 let actingUserId: string
 const groups: string[] = []
 const users: User[] = []
+const projects: string[] = []
 
 async function newUser(role: string = USER_ROLE.MEMBER): Promise<User> {
   const u = await createTestUser()
@@ -35,12 +30,19 @@ async function newUser(role: string = USER_ROLE.MEMBER): Promise<User> {
   return prisma.user.update({ where: { id: u.id }, data: { role } })
 }
 
-async function newGroup(label: string): Promise<string> {
+async function newGroup(members: User[] = []): Promise<string> {
   const g = await prisma.group.create({
-    data: { name: `TEST shares ${label}`, slug: `test-shares-${randomUUID()}` },
+    data: { name: `TEST shares ${randomUUID()}`, slug: `test-shares-${randomUUID()}` },
   })
   groups.push(g.id)
+  for (const m of members) await prisma.groupMember.create({ data: { groupId: g.id, userId: m.id } })
   return g.id
+}
+
+async function newProject(owner: User): Promise<Project> {
+  const p = await createTestProject(owner.id, "project-shares")
+  projects.push(p.id)
+  return p
 }
 
 function post(actor: User, projectId: string, body: unknown) {
@@ -65,15 +67,7 @@ function del(actor: User, projectId: string, groupId: string) {
 
 const sharesOf = (projectId: string) => prisma.projectShare.findMany({ where: { projectId } })
 
-before(async () => {
-  owner = await newUser()
-  admin = await newUser(USER_ROLE.ADMIN)
-  editor = await newUser()
-  ownGroupId = await newGroup("own")
-  foreignGroupId = await newGroup("foreign")
-  await prisma.groupMember.create({ data: { groupId: ownGroupId, userId: owner.id } })
-  project = await createTestProject(owner.id, "project-shares")
-
+before(() => {
   mock.method(auth.api, "getSession", async () => ({
     session: { id: "test-session" },
     user: { id: actingUserId },
@@ -82,66 +76,93 @@ before(async () => {
 
 after(async () => {
   mock.restoreAll()
-  await cleanupProject(project.id)
+  for (const id of projects) await cleanupProject(id)
   await prisma.group.deleteMany({ where: { id: { in: groups } } })
   for (const u of users) await deleteTestUser(u.id)
 })
 
 test("an owner who is not a member of the group is refused with 403 and nothing is written", async () => {
-  const res = await post(owner, project.id, { groupId: foreignGroupId, access: PROJECT_ACCESS.READ })
+  const owner = await newUser()
+  const project = await newProject(owner)
+  const foreign = await newGroup()
+  const res = await post(owner, project.id, { groupId: foreign, access: PROJECT_ACCESS.READ })
   assert.equal(res.status, 403)
   assert.equal((await sharesOf(project.id)).length, 0)
 })
 
 test("a non-member is refused the same way for a group id that does not exist (no existence oracle)", async () => {
+  const owner = await newUser()
+  const project = await newProject(owner)
   const res = await post(owner, project.id, { groupId: randomUUID(), access: PROJECT_ACCESS.READ })
   assert.equal(res.status, 403)
+  assert.equal((await sharesOf(project.id)).length, 0)
 })
 
 test("an owner who is a member of the group may share into it (201)", async () => {
-  const res = await post(owner, project.id, { groupId: ownGroupId, access: PROJECT_ACCESS.READ })
+  const owner = await newUser()
+  const project = await newProject(owner)
+  const own = await newGroup([owner])
+  const res = await post(owner, project.id, { groupId: own, access: PROJECT_ACCESS.READ })
   assert.equal(res.status, 201)
   const rows = await sharesOf(project.id)
-  assert.deepEqual(rows.map((r) => [r.groupId, r.access]), [[ownGroupId, PROJECT_ACCESS.READ]])
+  assert.deepEqual(rows.map((r) => [r.groupId, r.access]), [[own, PROJECT_ACCESS.READ]])
 })
 
-
 test("an admin manages every group: may share into a group they are not in (201), as owner-equivalent", async () => {
-  const res = await post(admin, project.id, { groupId: foreignGroupId, access: PROJECT_ACCESS.READ })
+  const owner = await newUser()
+  const admin = await newUser(USER_ROLE.ADMIN)
+  const project = await newProject(owner)
+  const foreign = await newGroup()
+  const res = await post(admin, project.id, { groupId: foreign, access: PROJECT_ACCESS.READ })
   assert.equal(res.status, 201)
-  assert.equal((await sharesOf(project.id)).length, 2)
+  assert.deepEqual((await sharesOf(project.id)).map((r) => r.groupId), [foreign])
 })
 
 test("an admin naming a group that does not exist gets 422, not 500", async () => {
+  const owner = await newUser()
+  const admin = await newUser(USER_ROLE.ADMIN)
+  const project = await newProject(owner)
   const res = await post(admin, project.id, { groupId: randomUUID(), access: PROJECT_ACCESS.READ })
   assert.equal(res.status, 422)
 })
 
-test("an owner who left a group cannot change the level of its existing grant", async () => {
-  await prisma.groupMember.delete({ where: { groupId_userId: { groupId: ownGroupId, userId: owner.id } } })
-  const res = await post(owner, project.id, { groupId: ownGroupId, access: PROJECT_ACCESS.WRITE })
+test("an owner who left a group cannot change the level of its existing grant, but the grant stays", async () => {
+  const owner = await newUser()
+  const project = await newProject(owner)
+  const own = await newGroup([owner])
+  assert.equal((await post(owner, project.id, { groupId: own, access: PROJECT_ACCESS.READ })).status, 201)
+  await prisma.groupMember.delete({ where: { groupId_userId: { groupId: own, userId: owner.id } } })
+
+  const res = await post(owner, project.id, { groupId: own, access: PROJECT_ACCESS.WRITE })
   assert.equal(res.status, 403)
-  const row = (await sharesOf(project.id)).find((r) => r.groupId === ownGroupId)
-  assert.equal(row?.access, PROJECT_ACCESS.READ)
+  const rows = await sharesOf(project.id)
+  assert.deepEqual(rows.map((r) => [r.groupId, r.access]), [[own, PROJECT_ACCESS.READ]])
 })
 
 test("a write-shared editor can neither share nor revoke (403), even into their own group", async () => {
-  const editorGroup = await newGroup("editor")
-  await prisma.groupMember.create({ data: { groupId: editorGroup, userId: editor.id } })
+  const owner = await newUser()
+  const editor = await newUser()
+  const project = await newProject(owner)
+  const editorGroup = await newGroup([editor])
   await prisma.projectShare.create({
     data: { projectId: project.id, groupId: editorGroup, access: PROJECT_ACCESS.WRITE, createdBy: owner.id },
   })
-  const before = (await sharesOf(project.id)).length
 
   const shared = await post(editor, project.id, { groupId: editorGroup, access: PROJECT_ACCESS.WRITE })
   assert.equal(shared.status, 403)
-  const revoked = await del(editor, project.id, ownGroupId)
+  const revoked = await del(editor, project.id, editorGroup)
   assert.equal(revoked.status, 403)
-  assert.equal((await sharesOf(project.id)).length, before)
+  assert.equal((await sharesOf(project.id)).length, 1)
 })
 
 test("the owner may revoke a grant, including one into a group they have left", async () => {
-  const res = await del(owner, project.id, ownGroupId)
+  const owner = await newUser()
+  const project = await newProject(owner)
+  const own = await newGroup([owner])
+  assert.equal((await post(owner, project.id, { groupId: own, access: PROJECT_ACCESS.READ })).status, 201)
+  await prisma.groupMember.delete({ where: { groupId_userId: { groupId: own, userId: owner.id } } })
+
+  const res = await del(owner, project.id, own)
   assert.equal(res.status, 200)
-  assert.ok(!(await sharesOf(project.id)).some((r) => r.groupId === ownGroupId))
+  assert.equal((await sharesOf(project.id)).length, 0)
 })
