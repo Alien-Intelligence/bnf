@@ -307,3 +307,41 @@ test("when the slug AND the platform org id are both taken, the slug error wins"
     OrganizationSlugTakenError,
   )
 })
+
+test("a unique violation whose conflicting row vanished before the lookups rethrows the original error", async (t) => {
+  const taken = await freshOrg({ plan: ORGANIZATION_PLAN.PILOT, platformOrgId: platformOrgId() })
+  // Inject the race in the test only. The Prisma model delegate is a proxy, so
+  // its methods cannot be mocked in place: the `organization` property of the
+  // client is mocked to return a delegate whose findUnique first deletes the
+  // conflicting row, then runs the real lookup, which therefore finds nothing.
+  const realDelegate = prisma.organization
+  let lookups = 0
+  const racingDelegate = new Proxy(realDelegate, {
+    get(target, property) {
+      if (property !== "findUnique") return Reflect.get(target, property)
+      return async (args: never) => {
+        lookups += 1
+        await target.deleteMany({ where: { id: taken.id } })
+        return target.findUnique(args)
+      }
+    },
+  })
+  // `organization` is a plain data property, which node:test's getter mock refuses:
+  // swap it with defineProperty and put the original descriptor back afterwards.
+  const original = Object.getOwnPropertyDescriptor(prisma, "organization")
+  assert.ok(original, "prisma.organization is an own property")
+  Object.defineProperty(prisma, "organization", { ...original, value: racingDelegate })
+  t.after(() => Object.defineProperty(prisma, "organization", { ...original, value: realDelegate }))
+  await assert.rejects(
+    OrganizationService.create(orgInput({ plan: ORGANIZATION_PLAN.PILOT, slug: taken.slug, platformOrgId: taken.platformOrgId })),
+    (error: unknown) => {
+      return (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === "P2002" &&
+        !(error instanceof OrganizationSlugTakenError) &&
+        !(error instanceof OrganizationPlatformOrgTakenError)
+      )
+    },
+  )
+  assert.ok(lookups >= 1, "the lookups ran against the racing delegate")
+})
