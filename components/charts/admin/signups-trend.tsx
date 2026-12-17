@@ -1,8 +1,13 @@
+"use client"
+
 // components/charts/admin/signups-trend.tsx
 // ChartAdminSignupsTrend — a dependency-free vertical bar chart of daily
 // sign-ups over a window (default 30 days). No chart library is installed, so
 // this renders lightweight CSS bars; each bar carries a native title tooltip
 // with the exact day + count. Presentational only.
+
+import { useFormatter } from "next-intl"
+import { formatDay, NUMERIC_DAY } from "@/lib/format"
 
 interface SignupDay {
   date: string
@@ -11,21 +16,19 @@ interface SignupDay {
 
 interface ChartAdminSignupsTrendProps {
   data: SignupDay[]
-  /** Locale for the tooltip date formatting. */
-  locale: string
 }
 
 export function ChartAdminSignupsTrend({
   data,
-  locale,
 }: ChartAdminSignupsTrendProps) {
+  const format = useFormatter()
   const max = Math.max(1, ...data.map((d) => d.count))
 
   return (
     <div className="flex h-32 items-end gap-0.5">
       {data.map((d) => {
         const heightPct = (d.count / max) * 100
-        const label = `${new Date(d.date).toLocaleDateString(locale)} — ${d.count}`
+        const label = `${formatDay(format, d.date, NUMERIC_DAY)} — ${d.count}`
         return (
           <div
             key={d.date}

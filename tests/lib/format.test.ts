@@ -4,10 +4,10 @@
 // pages, on any machine zone. Asserted per locale, so each is proven alone.
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { createFormatter } from "use-intl/core"
+import { createFormatter, type DateTimeFormatOptions } from "use-intl/core"
 
 import { APP_TIME_ZONE } from "@/lib/constants"
-import { formatRelative } from "@/lib/format"
+import { formatDay, formatRelative } from "@/lib/format"
 
 const NOW = new Date(Date.UTC(2026, 11, 17, 12, 0, 0))
 const MIN = 60_000
@@ -67,4 +67,21 @@ test("the current year is read in the app time zone", () => {
 
 test("accepts ISO strings", () => {
   assert.equal(rel("en", new Date(NOW.getTime() - 5 * MIN).toISOString()), "5 min. ago")
+})
+
+const day = (locale: "fr" | "en", date: Date | string, options?: DateTimeFormatOptions) =>
+  formatDay(createFormatter({ locale, timeZone: APP_TIME_ZONE, now: NOW }), date, options)
+
+// 23:30 UTC on 16 Nov is already 17 Nov in Paris: the day is the app zone's.
+const LATE = new Date(Date.UTC(2026, 10, 16, 23, 30, 0))
+
+test("en: formatDay prints the app-zone day, medium by default", () => {
+  assert.equal(day("en", LATE), "Nov 17, 2026")
+  assert.equal(day("en", LATE.toISOString()), "Nov 17, 2026")
+  assert.equal(day("en", LATE, { day: "numeric", month: "numeric", year: "numeric" }), "11/17/2026")
+})
+
+test("fr: formatDay prints the app-zone day, medium by default", () => {
+  assert.equal(day("fr", LATE), "17 nov. 2026")
+  assert.equal(day("fr", LATE, { day: "numeric", month: "numeric", year: "numeric" }), "17/11/2026")
 })

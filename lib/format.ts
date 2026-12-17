@@ -5,7 +5,7 @@
 // locale default: the caller hands in the formatter of the active page. The
 // agent's own output is never passed through here — see playbook/i18n.md.
 
-import type { createFormatter } from "use-intl/core"
+import type { createFormatter, DateTimeFormatOptions } from "use-intl/core"
 import { MS_PER_MINUTE } from "@/lib/constants"
 
 export type IntlFormatter = ReturnType<typeof createFormatter>
@@ -54,4 +54,25 @@ export function formatRelative(
   const whole = tier ? Math.floor(age / tier.ms) : 0
   const anchor = new Date(now.getTime() - whole * (tier?.ms ?? 0))
   return format.relativeTime(anchor, { now, unit, style: "short" })
+}
+
+/** All-numeric day ("17/11/2026" / "11/17/2026") for dense tables and tooltips. */
+export const NUMERIC_DAY: DateTimeFormatOptions = {
+  day: "numeric",
+  month: "numeric",
+  year: "numeric",
+}
+
+/**
+ * A calendar day in the page locale and the app time zone ("17 Dec 2026"),
+ * for the admin tables and the chart tooltips. Day-only on purpose: the app
+ * shows no hour or minute anywhere, so no zone label is needed next to it. If a
+ * clock time is ever shown, label the zone beside it (messages, "Paris").
+ */
+export function formatDay(
+  format: IntlFormatter,
+  date: Date | string,
+  options: DateTimeFormatOptions = { dateStyle: "medium" },
+): string {
+  return format.dateTime(typeof date === "string" ? new Date(date) : date, options)
 }

@@ -11,8 +11,9 @@ import { userRoleSchema } from "@/models/users/types"
 import { apiUrl } from "@/lib/api-fetch"
 import type { AdminAccountsResponse } from "@/app/api/admin/accounts/route"
 import { Download } from "lucide-react"
-import { useLocale, useTranslations } from "next-intl"
+import { useFormatter, useLocale, useTranslations } from "next-intl"
 import { useAdminAccounts } from "@/hooks/api/admin"
+import { formatDay, NUMERIC_DAY } from "@/lib/format"
 import { Card, CardContent } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -83,7 +84,9 @@ function AccountsTable({ accounts }: { accounts: AdminAccountStat[] }) {
   // narrow, with the exact value on hover.
   const fmtTokens = (n: number) =>
     n.toLocaleString(locale, { notation: "compact", maximumFractionDigits: 1 })
-  const fmtDate = (iso: string) => new Date(iso).toLocaleDateString(locale)
+  const format = useFormatter()
+  const fmtDate = (iso: string) =>
+    formatDay(format, iso, NUMERIC_DAY)
   // The column is a plain String: an unknown stored role is shown as such,
   // not as a translation key.
   const roleLabel = (role: string): string => {
