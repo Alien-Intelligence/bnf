@@ -51,7 +51,7 @@ ENV BETTER_AUTH_URL=http://localhost:3000
 ENV ANTHROPIC_API_KEY=build-time-placeholder
 ENV APP_URL=http://localhost:3000
 ENV BNF_API_BASE_URL=http://localhost:3000
-ENV BNF_BILLING={"pushEnabled":false,"platformApiUrl":"https://build.invalid","pushStartHourUtc":0,"requestTimeoutMs":1000}
+ENV BNF_BILLING='{"pushEnabled":false,"platformApiUrl":"https://build.invalid","pushStartHourUtc":0,"requestTimeoutMs":1000}'
 ENV BNF_MAIL='{"senderAddress":"build@placeholder.invalid","senderName":"build","replyTo":"build@placeholder.invalid","delegatedUser":"build@placeholder.invalid","sendTimeoutMs":1000}'
 ENV MAIL_SERVICE_ACCOUNT_KEY='{"client_email":"build@placeholder.invalid","private_key":"build-time-placeholder"}'
 
