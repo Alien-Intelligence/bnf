@@ -15,6 +15,7 @@ import { Pool } from "pg";
 
 import { pgPoolConfig } from "../config.js";
 import { PgBossQueue } from "../core/queue-pgboss.js";
+import { dropDatabaseWhenIdle } from "../core/test-database.js";
 import { PgDocState } from "../domain/doc-state-pg.js";
 import { Q } from "../domain/queues.js";
 
@@ -98,7 +99,7 @@ describe("two workers booting at once on a new database", { skip: !PG_URL }, () 
           await db.end();
         }
       } finally {
-        await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);
+        await dropDatabaseWhenIdle(admin, name);
       }
     });
   }

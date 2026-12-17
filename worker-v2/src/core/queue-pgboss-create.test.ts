@@ -24,6 +24,7 @@ import { Client, Pool } from "pg";
 
 import { pgPoolConfig } from "../config.js";
 import { PgBossQueue, queueCreateArgs, type QueueSetupTimings } from "./queue-pgboss.js";
+import { dropDatabaseWhenIdle } from "./test-database.js";
 
 const PG_URL = process.env.WORKER_TEST_DATABASE_URL;
 if (process.env.WORKER_TEST_REQUIRE_PG === "1" && !PG_URL) {
@@ -49,24 +50,6 @@ after(async () => {
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-/** How long a closed session may take to leave pg_stat_activity (the backend exits after the socket closes). */
-const SESSIONS_GONE_MS = 10_000;
-
-/**
- * Wait until no session is connected to `db`. The database is then dropped WITHOUT
- * force: terminating a session a test still holds would reach it as an error after
- * its test ended, so a leaked connection must fail the test here instead.
- */
-async function sessionsGone(pool: Pool, db: string): Promise<void> {
-  const deadline = Date.now() + SESSIONS_GONE_MS;
-  for (;;) {
-    const { rows } = await pool.query<{ n: string }>("SELECT count(*) AS n FROM pg_stat_activity WHERE datname = $1", [db]);
-    if (rows[0]?.n === "0") return;
-    if (Date.now() > deadline) throw new Error(`${rows[0]?.n} session(s) still connected to ${db}`);
-    await sleep(50);
-  }
-}
-
 /** Run `body` against a new empty database, dropped afterwards. */
 async function inNewDatabase(body: (url: string) => Promise<void>): Promise<void> {
   assert.ok(admin && PG_URL);
@@ -77,8 +60,7 @@ async function inNewDatabase(body: (url: string) => Promise<void>): Promise<void
     url.pathname = `/${db}`;
     await body(url.toString());
   } finally {
-    await sessionsGone(admin, db);
-    await admin.query(`DROP DATABASE ${db}`);
+    await dropDatabaseWhenIdle(admin, db);
   }
 }
 
