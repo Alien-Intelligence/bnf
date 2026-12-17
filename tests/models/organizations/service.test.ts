@@ -6,7 +6,7 @@ import "server-only"
 
 import { test, before, after } from "node:test"
 import assert from "node:assert/strict"
-import { randomUUID } from "node:crypto"
+import { randomInt, randomUUID } from "node:crypto"
 import { prisma } from "@/lib/db"
 import { Prisma, type User } from "@/lib/generated/prisma/client"
 import {
@@ -32,7 +32,9 @@ const UNKNOWN_FEATURE = "free_lunch" as OrganizationFeatureName
 let admin: User
 const orgIds: string[] = []
 
-let nextPlatformOrgId = 1000
+// A random 12-digit base (leading digit non-zero) per process, plus a counter: rows left by
+// an earlier or failed run, or by another test file, cannot collide with it.
+let nextPlatformOrgId = randomInt(100_000_000_000, 900_000_000_000)
 /** A platform org id no other test uses: platform_org_id is unique across the table. */
 function platformOrgId(): string {
   return String(nextPlatformOrgId++)
