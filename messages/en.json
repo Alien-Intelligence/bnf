@@ -1229,5 +1229,87 @@
     "alien": "Alien Intelligence",
     "bnf": "BnF — National Library of France",
     "bnfFull": "Bibliothèque nationale de France"
+  },
+  "landing": {
+    "meta": {
+      "siteName": "Alien Intelligence × BnF",
+      "title": "Build, ingest and query your BnF corpus — Alien Intelligence × BnF",
+      "description": "A research workspace on the collections of the Bibliothèque nationale de France: an AI agent helps you build a corpus, index it, then answer your questions with notes that cite every document and every folio."
+    },
+    "og": {
+      "eyebrow": "Alien Intelligence × BnF",
+      "title": "Your corpus. Your sources. Your research.",
+      "tagline": "Build, ingest, search — with notes that cite their sources."
+    },
+    "header": {
+      "home": "Home — Alien Intelligence × BnF",
+      "signIn": "Sign in",
+      "requestDemo": "Request a demo"
+    },
+    "hero": {
+      "eyebrow": "Alien Intelligence × BnF",
+      "title": "Your corpus. Your sources. Your research.",
+      "subtitle": "A workspace for exploring the collections of the Bibliothèque nationale de France: an AI agent helps you build a corpus of documents, ingest it, then query it. Every answer cites its sources, down to the page.",
+      "requestDemo": "Request a demo",
+      "signIn": "Sign in",
+      "watchVideo": "Watch the video"
+    },
+    "video": {
+      "ariaLabel": "Overview video: from building the corpus to a sourced note",
+      "placeholderTitle": "Overview video",
+      "placeholderBody": "In under two minutes: build a corpus, ingest it, then get a research note with its citations."
+    },
+    "steps": {
+      "eyebrow": "How it works",
+      "title": "Three steps, one line of work",
+      "intro": "Each step keeps the project's memory: work builds up from one session to the next instead of starting over.",
+      "items": {
+        "constituer": {
+          "label": "Build",
+          "title": "Gather the documents that matter",
+          "body": "You describe your subject to an agent that searches the catalogue and Gallica, proposes documents identified by their ARK, and adjusts the corpus with you. At any time you can see its size, period, languages and gaps."
+        },
+        "ingerer": {
+          "label": "Ingest",
+          "title": "Prepare the corpus for search",
+          "body": "Documents are read, split and indexed in the background; you can close the page and come back. When you add documents, only the difference is processed."
+        },
+        "rechercher": {
+          "label": "Search",
+          "title": "Get sourced answers",
+          "body": "You put your questions to the corpus. The agent answers and writes research notes in which every claim points to a document and a folio, opened in one click in the BnF viewer."
+        }
+      }
+    },
+    "audience": {
+      "eyebrow": "Who it is for",
+      "title": "Made for people who work on collections",
+      "intro": "The work stays in your hands: you choose the documents, you check the sources, you keep the notes.",
+      "items": {
+        "researchers": {
+          "title": "Researchers and doctoral students",
+          "body": "Build a thematic corpus on a period or a newspaper title, then query it without rereading thousands of pages."
+        },
+        "librarians": {
+          "title": "Librarians and documentalists",
+          "body": "Prepare document selections, understand how a collection is made up and document where it comes from."
+        },
+        "teams": {
+          "title": "Teams and labs",
+          "body": "Share a project, its corpus and its notes with colleagues, read-only or to work on together."
+        }
+      }
+    },
+    "cta": {
+      "title": "See it on your own subject",
+      "body": "Request a demo: we build a first corpus together and walk you through a sourced note from start to finish. Already have an account? Sign in.",
+      "requestDemo": "Request a demo",
+      "signIn": "Sign in"
+    },
+    "footer": {
+      "line": "Alien Intelligence × BnF — Corpus research workspace",
+      "signIn": "Sign in",
+      "requestDemo": "Request a demo"
+    }
   }
 }

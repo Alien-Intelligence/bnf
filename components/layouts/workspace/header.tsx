@@ -10,7 +10,7 @@
 // header (lines 34-114).
 //
 // Inside a project it is mounted once, by LayoutWorkspaceProjectShell under
-// app/[locale]/projects/[projectId]/layout.tsx, from server data
+// app/[locale]/(workspace)/projects/[projectId]/layout.tsx, from server data
 // (lib/authz/workspace-header.ts): the step list, the share button and the
 // admin link come from the same predicates the routes and pages enforce.
 //

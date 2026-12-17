@@ -63,9 +63,46 @@ export const ROUTES = {
   signIn: "/sign-in",
   signUp: "/sign-up",
   forgotPassword: "/forgot-password",
-  /** The site root: the session-aware entry page (app/[locale]/page.tsx). */
+  /** The public demo request page (WP18.3). */
+  demo: "/demo",
+  /** The site root: the public landing for anonymous visitors, /projects for signed-in ones. */
   root: "/",
 } as const
+
+/** Public pages crawlers may index, in the default locale's form. Feeds the sitemap and robots allow-list. */
+export const PUBLIC_ROUTES = [ROUTES.root] as const
+
+/**
+ * Path prefixes crawlers must not visit: the workspace, the admin console, the
+ * auth pages and the API. Each is disallowed in every locale form by app/robots.ts.
+ */
+export const ROBOTS_DISALLOWED_ROUTES = [
+  ROUTES.projects,
+  ROUTES.admin,
+  ROUTES.signIn,
+  ROUTES.signUp,
+  ROUTES.forgotPassword,
+  "/api/",
+] as const
+
+/**
+ * The landing's explainer video (WP18.2 delivers it: an MP4 on object storage
+ * with one WebVTT captions track per locale). `null` renders the placeholder
+ * region; setting it makes the same slot play the file. No third-party player.
+ */
+export type LandingVideo = {
+  src: string
+  captions: readonly { locale: (typeof APP_LOCALES)[number]; src: string }[]
+}
+export const LANDING_VIDEO: LandingVideo | null = null
+/** The id of the video region, the hero's "watch the video" link target. */
+export const LANDING_VIDEO_ANCHOR = "video"
+
+/** The audiences the landing names; each is a key under `landing.audience.items`. */
+export const LANDING_AUDIENCES = ["researchers", "librarians", "teams"] as const
+
+/** Open Graph card size (px): the 1.91:1 ratio social networks crop to. */
+export const OG_IMAGE_SIZE = { width: 1200, height: 630 } as const
 
 /**
  * The admin console tabs, in order. The admin tab-nav derives its sequence from

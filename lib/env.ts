@@ -174,7 +174,7 @@ export const authentik: AuthentikConfig | null =
     : null
 
 // Gates both the server-side genericOAuth plugin (lib/auth.ts) and the sign-in
-// button (app/[locale]/sign-in). Derived from `authentik`, so the two cannot
+// button (app/[locale]/(workspace)/sign-in). Derived from `authentik`, so the two cannot
 // disagree.
 export const ssoEnabled: boolean = authentik !== null
 
