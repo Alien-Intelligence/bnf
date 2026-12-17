@@ -1,3 +1,4 @@
+// tests/models/health/readiness.test.ts
 // ReadinessService: ready on a successful ping, unavailable on a failed or
 // overdue one, and one shared ping for concurrent probes.
 import { after, before, test } from "node:test"
@@ -5,7 +6,7 @@ import assert from "node:assert/strict"
 
 import { closedPort, setProbeBootEnv } from "@/lib/testing/probe-env"
 
-type Service = typeof import("./readiness").ReadinessService
+type Service = typeof import("@/models/health/readiness").ReadinessService
 let ReadinessService: Service
 let disconnect: () => Promise<void>
 
@@ -13,7 +14,7 @@ before(async () => {
   setProbeBootEnv(await closedPort(), 500)
   const { prisma } = await import("@/lib/db")
   disconnect = () => prisma.$disconnect()
-  ;({ ReadinessService } = await import("./readiness"))
+  ;({ ReadinessService } = await import("@/models/health/readiness"))
 })
 
 after(async () => {
