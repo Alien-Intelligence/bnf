@@ -100,12 +100,13 @@ config:
   # required — no defaults; a missing key fails the render naming it.
   #   pushEnabled      true → PLATFORM_USAGE_REPORT_TOKEN is pulled into -app-creds
   #                    and the app refuses to boot without it; false → no token.
-  #   platformApiUrl   https URL of the platform API the push calls.
+  #   platformApiUrl   https URL of the platform API the push calls. No chart
+  #                    default: the render fails until the environment sets it.
   #   pushStartHourUtc integer 0..23, UTC hour the monthly push starts.
   #   requestTimeoutMs integer 1..120000, timeout of every platform call.
   billing:
     pushEnabled: false
-    platformApiUrl: https://api.alien.club
+    platformApiUrl: null   # no default: each environment sets its platform API URL (values-<env>.yaml or --set)
     pushStartHourUtc: 3
     requestTimeoutMs: 30000
 
