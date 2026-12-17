@@ -72,8 +72,9 @@ ENV NODE_ENV=production
 # server.js binds to $HOSTNAME. Pin it to every interface: bound to a loopback
 # IP (127.0.0.1), Next's middleware rewrites (next-intl's default-locale
 # rewrite) are treated as external and the French pages redirect to themselves
-# in a loop. Whether the container runtime replaces it with the pod or
-# container name or keeps 0.0.0.0, the address is never a loopback IP.
+# in a loop. containerd sets HOSTNAME to the pod name first, then applies the
+# image env and the pod-spec env on top, so this value wins unless the pod spec
+# sets HOSTNAME; the chart does not.
 ENV HOSTNAME=0.0.0.0
 
 # Next.js standalone output traces only what it imports; copy full node_modules
