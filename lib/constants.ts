@@ -38,6 +38,31 @@ import { OCR_CORRECTION_MARKING_MODE } from "@/models/notes/schema"
 import type { OcrCorrectionMarking } from "@/models/notes/schema"
 
 // ---------------------------------------------------------------------------
+// Public documentation (app/[locale]/docs, content/docs/<locale>/<slug>.md).
+// The slug list is the ONLY thing that decides which pages exist: the route,
+// the static params, the index and the parity test all read it, and nothing
+// ever turns a URL segment into a file name without passing `isDocSlug`.
+// ---------------------------------------------------------------------------
+
+/** Documentation pages in reading order; the file name is `<slug>.md`. */
+export const DOC_SLUGS = [
+  "getting-started",
+  "three-steps",
+  "inventaire",
+  "synthese-sourcee",
+  "press",
+  "sharing",
+] as const
+export type DocSlug = (typeof DOC_SLUGS)[number]
+
+export function isDocSlug(value: string): value is DocSlug {
+  return (DOC_SLUGS as readonly string[]).includes(value)
+}
+
+/** Repo-relative directory holding the per-locale markdown: `<dir>/<locale>/<slug>.md`. */
+export const DOCS_CONTENT_DIR = "content/docs"
+
+// ---------------------------------------------------------------------------
 // Routes — single source of truth for in-app navigation paths.
 // Locale prefix is handled by next-intl's <Link>; these are locale-agnostic.
 // ---------------------------------------------------------------------------
@@ -62,6 +87,9 @@ export const ROUTES = {
   adminProjects: "/admin/projects",
   signIn: "/sign-in",
   signUp: "/sign-up",
+  /** Public user documentation (app/[locale]/docs). */
+  docs: "/docs",
+  doc: (slug: DocSlug) => `/docs/${slug}`,
   forgotPassword: "/forgot-password",
   /** The landing's Open Graph card (app/[locale]/(marketing)/og/route.tsx), one per locale. */
   ogImage: "/og",
