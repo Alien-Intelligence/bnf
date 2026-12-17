@@ -6,7 +6,7 @@
 // fill the full width regardless of how few there are (no left-bunching).
 // Keys in periodFacet look like "1880s" — each a decade bucket.
 
-import { useTranslations } from "next-intl"
+import { useFormatter, useTranslations } from "next-intl"
 import { cn } from "@/lib/utils"
 
 interface Props {
@@ -44,6 +44,7 @@ export function CardCorpusPeriodHistogram({
   onSelectUndated,
 }: Props) {
   const t = useTranslations("corpus.filters")
+  const format = useFormatter()
 
   const decades = Object.entries(periodFacet)
     .map(([label, count]) => ({ decade: parseDecadeLabel(label), label, count }))
@@ -76,7 +77,7 @@ export function CardCorpusPeriodHistogram({
                 className="group flex flex-1 flex-col items-center justify-end gap-1.5 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
-                  {count.toLocaleString("fr-FR")}
+                  {format.number(count)}
                 </span>
                 <span
                   className={cn(

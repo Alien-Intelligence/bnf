@@ -10,6 +10,7 @@
 // render identically and filter identically; only the vocabulary differs, so
 // the bar itself lives here rather than once per card.
 
+import { useFormatter } from "next-intl"
 import { cn } from "@/lib/utils"
 
 interface CardSharedStatBarProps {
@@ -37,6 +38,7 @@ export function CardSharedStatBar({
   dimmed,
   onClick,
 }: CardSharedStatBarProps) {
+  const format = useFormatter()
   return (
     <button
       type="button"
@@ -58,7 +60,7 @@ export function CardSharedStatBar({
           <span className="shrink-0 text-[10px] text-muted-foreground">· {sub}</span>
         </span>
         <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-          {count.toLocaleString("fr-FR")}
+          {format.number(count)}
         </span>
       </div>
       <span className="block h-1.5 overflow-hidden rounded-full bg-secondary">
