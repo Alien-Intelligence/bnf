@@ -61,7 +61,7 @@ function deps(q: MemoryQueue, blob: MemoryBlobStore, isCancelled: () => Promise<
 }
 
 async function readyRow(ds: MemoryDocState, lane: "vision" | "mistral" | "text"): Promise<void> {
-  await ds.upsertDoc({ docJobId: DOC_JOB_ID, projectId: PROJECT_ID, ark: ARK });
+  await ds.upsertDoc({ docJobId: DOC_JOB_ID, projectId: PROJECT_ID, ark: ARK, paidOcrConfirmed: lane === "mistral" });
   await ds.recordPlan(DOC_JOB_ID, { lane, pagesExpected: 3, meta: META });
   assert.equal(await ds.claimRoute(DOC_JOB_ID, "ready"), true);
 }

@@ -628,7 +628,10 @@
           "ocrFailed": "Transcription did not complete",
           "partialPages": "Too many pages failed for a reliable result",
           "rateLimited": "BnF quota reached: document dropped",
-          "indexFailed": "Indexing failed after several attempts"
+          "indexFailed": "Indexing failed after several attempts",
+          "paidOcrNotConfirmed": "Paid OCR was not confirmed for this document: it was not indexed",
+          "cancelled": "Ingestion was cancelled before this document was indexed",
+          "quota": "Quota reached before this document could be indexed"
         }
       }
     },

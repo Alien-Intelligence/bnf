@@ -116,6 +116,19 @@ ALTER TABLE sandbox_ingest_v2.document_ingest_job_v2
 ALTER TABLE sandbox_ingest_v2.document_ingest_job_v2
   ADD COLUMN IF NOT EXISTS drop_reason text;
 
+-- Paid-OCR confirmation and the app's own typing of the doc (WP08.3). Nullable
+-- and additive: NULL = a row opened before these existed, read as "not
+-- confirmed" (nothing is paid for it) and "no app typing". paid_ocr_confirmed is
+-- the app's per-doc consent to the Mistral spend (the ARK was in the request's
+-- paidOcrArks); app_subtype / app_doc_type are what the ingress put on the
+-- queued DocRef, kept on the row so a sweep re-seed does not lose them.
+ALTER TABLE sandbox_ingest_v2.document_ingest_job_v2
+  ADD COLUMN IF NOT EXISTS paid_ocr_confirmed boolean;
+ALTER TABLE sandbox_ingest_v2.document_ingest_job_v2
+  ADD COLUMN IF NOT EXISTS app_subtype text;
+ALTER TABLE sandbox_ingest_v2.document_ingest_job_v2
+  ADD COLUMN IF NOT EXISTS app_doc_type text;
+
 CREATE INDEX IF NOT EXISTS document_ingest_job_v2_project_status_idx
   ON sandbox_ingest_v2.document_ingest_job_v2 (project_id, status);
 

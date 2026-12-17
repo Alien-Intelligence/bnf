@@ -11,11 +11,12 @@ import type {
   DocStateStore,
   DocStatus,
   DroppedPagesDoc,
+  RunDocuments,
   FailedDoc,
   FolioRecord,
   FolioTally,
 } from "./doc-state.js";
-import { NON_TERMINAL_STATUSES } from "./doc-state.js";
+import { NON_TERMINAL_STATUSES, UNSPECIFIED_REASON } from "./doc-state.js";
 
 /** The skip reason of a doc stopped by a user cancel (DocStateStore.cancelDocs). */
 const CANCELLED_REASON = "cancelled";
@@ -29,12 +30,7 @@ export class MemoryDocState implements DocStateStore {
   /** Runs a user cancel reached (the pg twin reads ingest_run.cancelled_at). */
   private readonly cancelledRuns = new Set<string>();
 
-  async upsertDoc(d: {
-    docJobId: string;
-    projectId: string;
-    ark: string;
-    runId?: string | null;
-  }): Promise<void> {
+  async upsertDoc(d: DocSeed): Promise<void> {
     if (this.docs.has(d.docJobId)) return;
     this.docs.set(d.docJobId, {
       docJobId: d.docJobId,
@@ -52,6 +48,9 @@ export class MemoryDocState implements DocStateStore {
       requeues: 0,
       pagesDropped: 0,
       dropReason: null,
+      paidOcrConfirmed: d.paidOcrConfirmed ?? null,
+      appSubtype: d.subtype ?? null,
+      appDocType: d.docType ?? null,
       folios: new Map(),
     });
   }
@@ -212,6 +211,20 @@ export class MemoryDocState implements DocStateStore {
         pagesExpected: e.pagesExpected,
         dropReason: e.dropReason,
       }));
+  }
+
+  async listRunDocuments(runId: string): Promise<RunDocuments> {
+    const own = [...this.docs.values()]
+      .filter((e) => e.runId === runId)
+      .sort((a, b) => a.ark.localeCompare(b.ark));
+    return {
+      registered: own
+        .filter((e) => e.status === "done")
+        .map((e) => ({ ark: e.ark, pages: [...e.folios.values()].filter(Boolean).length })),
+      notIndexed: own
+        .filter((e) => e.status === "skipped" || e.status === "excluded")
+        .map((e) => ({ ark: e.ark, reason: e.skipReason ?? UNSPECIFIED_REASON })),
+    };
   }
 
   async donePageCount(runId: string): Promise<number> {

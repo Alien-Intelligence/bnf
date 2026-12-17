@@ -171,6 +171,7 @@ test("mistral lane hands off one ManifestReq when paid OCR is enabled", async ()
   const h = await setup({
     spec: { ark: "ark:/12148/mistraldoc", ocrAvailable: false, docType: "texte", pageCount: 4 },
     opts: { mistralEnabled: true },
+    ref: { projectId: "proj-1", docJobId: "doc-1", ark: "ark:/12148/mistraldoc", paidOcrConfirmed: true },
   });
 
   await h.deliver();

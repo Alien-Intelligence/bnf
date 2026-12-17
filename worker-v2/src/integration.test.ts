@@ -100,6 +100,8 @@ function harness(
 }
 
 const ref = (n: string): DocRef => ({ projectId: "p1", docJobId: `job-${n}`, ark: `ark:/12148/${n}` });
+/** A doc the app confirmed the paid-OCR spend for (its ARK was in paidOcrArks). */
+const confirmed = (n: string): DocRef => ({ ...ref(n), paidOcrConfirmed: true });
 
 test("one doc of each lane flows end to end to registration", async () => {
   const h = harness([
@@ -107,7 +109,7 @@ test("one doc of each lane flows end to end to registration", async () => {
     { ark: "ark:/12148/visiondoc", ocrAvailable: false, docType: "estampe", pageCount: 3 },
     { ark: "ark:/12148/mistraldoc", ocrAvailable: false, docType: "texte", pageCount: 3 },
   ]);
-  await h.seed([ref("textdoc"), ref("visiondoc"), ref("mistraldoc")]);
+  await h.seed([ref("textdoc"), ref("visiondoc"), confirmed("mistraldoc")]);
   await h.queue.idle();
 
   const counts = await h.docState.statusCounts();
@@ -131,7 +133,7 @@ test("every lane leaves an ocr-quality artifact behind once its doc completes", 
     { ark: "ark:/12148/visiondoc", ocrAvailable: false, docType: "estampe", pageCount: 2 },
     { ark: "ark:/12148/mistraldoc", ocrAvailable: false, docType: "texte", pageCount: 2 },
   ]);
-  await h.seed([ref("textdoc"), ref("visiondoc"), ref("mistraldoc")]);
+  await h.seed([ref("textdoc"), ref("visiondoc"), confirmed("mistraldoc")]);
   await h.queue.idle();
   assert.equal((await h.docState.statusCounts()).done, 3);
 
@@ -256,7 +258,7 @@ test("a failed Mistral batch fails the mistral doc terminally", async () => {
     [{ ark: "ark:/12148/ocrfail", ocrAvailable: false, docType: "texte", pageCount: 3 }],
     { mistralEnabled: true, ocrFail: true },
   );
-  await h.seed([ref("ocrfail")]);
+  await h.seed([confirmed("ocrfail")]);
   await h.queue.idle();
 
   const counts = await h.docState.statusCounts();
@@ -324,7 +326,7 @@ test("both fetch stages run end to end: newspaper-sized canvases are fetched cap
     { ark: "ark:/12148/mistraldoc", ocrAvailable: false, docType: "texte", pageCount: 2, canvas: NEWSPAPER },
     { ark: "ark:/12148/smallmaster", ocrAvailable: false, docType: "texte", pageCount: 1 },
   ]);
-  await h.seed([ref("textdoc"), ref("visiondoc"), ref("mistraldoc"), ref("smallmaster")]);
+  await h.seed([ref("textdoc"), ref("visiondoc"), confirmed("mistraldoc"), confirmed("smallmaster")]);
   await h.queue.idle();
 
   assert.equal((await h.docState.statusCounts()).done, 4);

@@ -199,28 +199,42 @@ if (pool) {
     assert.equal(terminalDeliveryOf((await store.get(i.runId))!), TERMINAL_DELIVERY.PENDING);
   });
 
+  // The give-up backfill runs inside every migrate(), also the ones other test files
+  // (running in parallel on the shared database) trigger: this test owns a database,
+  // or those boots would flip its legacy row before the assertion that it is still unflagged.
   test("postgres: a row given up before the column existed is reported abandoned after the schema applies; a user cancel stays pending", async () => {
-    const store = new PgRunStore(pool);
-    await new PgDocState(pool).migrate();
-    const legacy = input();
-    const userCanceled = input();
-    for (const i of [legacy, userCanceled]) await store.create(i);
-    // As written by the old code: give-up = canceled + counter, no flag.
-    await pool.query(
-      `UPDATE sandbox_ingest_v2.ingest_run SET canceled = true, terminal_post_failures = 121 WHERE run_id = $1`,
-      [legacy.runId],
-    );
-    await store.cancel(userCanceled.runId);
-    assert.equal((await store.get(legacy.runId))!.terminalAbandoned, false, "before the schema re-applies");
+    const name = `zz_legacy_${randomUUID().replaceAll("-", "").slice(0, 8)}`;
+    const admin = pool as Pool;
+    await admin.query(`CREATE DATABASE ${name}`);
+    const url = new URL(PG_URL as string);
+    url.pathname = `/${name}`;
+    const own = new Pool(pgPoolConfig(url.toString()));
+    try {
+      const store = new PgRunStore(own);
+      await new PgDocState(own).migrate();
+      const legacy = input();
+      const userCanceled = input();
+      for (const i of [legacy, userCanceled]) await store.create(i);
+      // As written by the old code: give-up = canceled + counter, no flag.
+      await own.query(
+        `UPDATE sandbox_ingest_v2.ingest_run SET canceled = true, terminal_post_failures = 121 WHERE run_id = $1`,
+        [legacy.runId],
+      );
+      await store.cancel(userCanceled.runId);
+      assert.equal((await store.get(legacy.runId))!.terminalAbandoned, false, "before the schema re-applies");
 
-    await new PgDocState(pool).migrate();
+      await new PgDocState(own).migrate();
 
-    assert.equal(terminalDeliveryOf((await store.get(legacy.runId))!), TERMINAL_DELIVERY.ABANDONED);
-    assert.equal(terminalDeliveryOf((await store.get(userCanceled.runId))!), TERMINAL_DELIVERY.PENDING);
-    // Idempotent, and a redelivered row does not match again.
-    assert.equal(await store.redeliverAbandoned(legacy.runId), true);
-    await new PgDocState(pool).migrate();
-    assert.equal(terminalDeliveryOf((await store.get(legacy.runId))!), TERMINAL_DELIVERY.PENDING);
+      assert.equal(terminalDeliveryOf((await store.get(legacy.runId))!), TERMINAL_DELIVERY.ABANDONED);
+      assert.equal(terminalDeliveryOf((await store.get(userCanceled.runId))!), TERMINAL_DELIVERY.PENDING);
+      // Idempotent, and a redelivered row does not match again.
+      assert.equal(await store.redeliverAbandoned(legacy.runId), true);
+      await new PgDocState(own).migrate();
+      assert.equal(terminalDeliveryOf((await store.get(legacy.runId))!), TERMINAL_DELIVERY.PENDING);
+    } finally {
+      await own.end();
+      await admin.query(`DROP DATABASE IF EXISTS ${name}`);
+    }
   });
 }
 

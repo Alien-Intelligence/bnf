@@ -73,7 +73,8 @@ function deps(q: MemoryQueue, blob: MemoryBlobStore): StageDeps {
 /** Seed a doc-state row to the post-Monitor "ready" state (the state these
  *  stages expect: planned → claimed ready). */
 async function readyRow(ds: MemoryDocState, lane: Lane, pagesExpected: number): Promise<void> {
-  await ds.upsertDoc({ docJobId: DOC_JOB_ID, projectId: PROJECT_ID, ark: ARK });
+  // A mistral-lane doc got there by the app's paid-OCR confirmation.
+  await ds.upsertDoc({ docJobId: DOC_JOB_ID, projectId: PROJECT_ID, ark: ARK, paidOcrConfirmed: lane === "mistral" });
   await ds.recordPlan(DOC_JOB_ID, { lane, pagesExpected, meta: META });
   const won = await ds.claimRoute(DOC_JOB_ID, "ready");
   assert.equal(won, true, "claimRoute(ready) must win on a freshly planned row");

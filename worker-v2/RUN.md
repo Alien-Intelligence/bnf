@@ -129,6 +129,27 @@ The Mistral batch handle of a cancelled doc is kept (the work is bought, a later
 per-job advisory lock, so two concurrent submits of one job open one run and a failed doc insert
 leaves no run row. The terminal callback POST has a 30 s bound per attempt.
 
+## Paid OCR needs the app's confirmation
+
+`POST /ingest` carries `paidOcrArks`: the ARKs the app confirmed the Mistral spend for
+(a subset of `added`; any other entry is a 400). Absent = an app older than the field:
+read as an empty list, with a `ingest_without_paid_ocr_list` warning. The ingress writes
+the answer to `document_ingest_job_v2.paid_ocr_confirmed` (with `app_subtype` and
+`app_doc_type`, so a sweep re-seed rebuilds the same ref). A doc reaches the mistral lane
+only when `MISTRAL_OCR_ENABLED` is on AND its row says confirmed; `ocr-submit` checks the
+row again before `submitBatch`. NULL (a row opened before the column existed) is not
+confirmed: such a doc is skipped as `paid_ocr_not_confirmed`.
+
+The terminal event's `stats.documents` lists `registered` (ark, pages) and `notIndexed`
+(ark, reason); about 60 bytes per doc, so a 20 000-doc run stays near 1.2 MB.
+
+**Deploy rule:** do not roll this worker while a run opened by the previous release is
+active and holds docs that still wait for the mistral lane (its rows have no confirmation).
+Roll when no run has `paid_ocr_confirmed IS NULL` docs in a non-terminal status:
+`SELECT count(*) FROM sandbox_ingest_v2.document_ingest_job_v2 WHERE paid_ocr_confirmed IS NULL AND status IN ('queued','planned','fetching','ready','processing')` is 0.
+(They are not lost if it is rolled anyway: they end `skipped` / `paid_ocr_not_confirmed`
+and come back with the next ingest.)
+
 ## Security posture
 
 The worker's HTTP ingress (`POST /ingest`, `POST /ingest/:id/cancel`,

@@ -235,6 +235,13 @@ async function handleIngest(
     return;
   }
 
+  if (parsed.value.paidOcrListAbsent) {
+    // An app older than the field: nothing is confirmed, so no doc is paid for.
+    deps.log.warn("ingest_without_paid_ocr_list", {
+      appJobId: parsed.value.appJobId,
+      projectId: parsed.value.projectId,
+    });
+  }
   const { runId, totalDocs } = await createRunAndSeed(
     { runStore: deps.runStore, queue: deps.queue },
     parsed.value,
@@ -244,6 +251,7 @@ async function handleIngest(
     appJobId: parsed.value.appJobId,
     projectId: parsed.value.projectId,
     totalDocs,
+    paidOcrConfirmed: parsed.value.paidOcrArks.length,
   });
 
   // A zero-doc (removal-only) run is already complete — fire the completion check

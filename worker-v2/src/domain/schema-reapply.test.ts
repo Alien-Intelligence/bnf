@@ -27,7 +27,7 @@ if (process.env.WORKER_TEST_REQUIRE_PG === "1" && !PG_URL) {
 /** Columns the new schema adds, per table: they must exist afterwards, NULL on old rows. */
 const NEW_COLUMNS: Record<string, string[]> = {
   ingest_run: ["cancelled_at"],
-  document_ingest_job_v2: [],
+  document_ingest_job_v2: ["paid_ocr_confirmed", "app_subtype", "app_doc_type"],
 };
 const KEYS: Record<string, string> = { ingest_run: "run_id", document_ingest_job_v2: "doc_job_id" };
 
@@ -40,6 +40,14 @@ function urlFor(base: string, db: string): string {
   const u = new URL(base);
   u.pathname = `/${db}`;
   return u.toString();
+}
+
+async function until(check: () => Promise<boolean>, what = "the lock queue"): Promise<void> {
+  const deadline = Date.now() + 15_000;
+  while (!(await check())) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
 }
 
 async function snapshot(db: Pool, table: string): Promise<Map<string, Record<string, unknown>>> {
@@ -114,5 +122,50 @@ describe("schema.sql re-applied over rows written by 2844380", { skip: admin ? u
       (await scratch.query(`SELECT * FROM sandbox_ingest_v2.document_folio_v2 ORDER BY ordre`)).rows,
       folios,
     );
+  });
+
+  test("workers booting at the same time apply the schema without a deadlock", async () => {
+    assert.ok(scratch);
+    for (let round = 0; round < 5; round++) {
+      await Promise.all(Array.from({ length: 8 }, () => new PgDocState(scratch as Pool).migrate()));
+    }
+  });
+
+  test("a deadlock with a running writer is lost by the schema, which applies again and succeeds", async () => {
+    assert.ok(scratch);
+    const db = scratch;
+    const deadlocks = async (): Promise<number> => {
+      await db.query("SELECT pg_stat_force_next_flush()");
+      const { rows } = await db.query<{ n: string }>(
+        "SELECT deadlocks::text AS n FROM pg_stat_database WHERE datname = current_database()",
+      );
+      return Number(rows[0]?.n);
+    };
+    const before = await deadlocks();
+
+    // The writer holds the jobs table, then wants the runs table: the schema's
+    // first ALTER takes runs and queues for jobs behind it. The writer's own
+    // deadlock check is far away, so the schema's check fires first and it is the victim.
+    const writer = await db.connect();
+    try {
+      await writer.query("BEGIN");
+      await writer.query("SET LOCAL deadlock_timeout = '30s'");
+      await writer.query("LOCK TABLE sandbox_ingest_v2.document_ingest_job_v2 IN ROW EXCLUSIVE MODE");
+      const migrating = new PgDocState(db).migrate();
+      await until(async () => {
+        const { rows } = await db.query(
+          `SELECT 1 FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
+            WHERE NOT l.granted AND c.relname = 'document_ingest_job_v2'`,
+        );
+        return rows.length > 0;
+      });
+      const writing = writer.query("LOCK TABLE sandbox_ingest_v2.ingest_run IN ROW EXCLUSIVE MODE");
+      await until(async () => (await deadlocks()) > before);
+      await writing;
+      await writer.query("COMMIT");
+      await migrating;
+    } finally {
+      writer.release();
+    }
   });
 });

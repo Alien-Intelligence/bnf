@@ -11,6 +11,7 @@
  *    folio-result deliveries — no read-modify-write race.
  */
 import { readFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import type { Pool } from "pg";
@@ -24,11 +25,12 @@ import type {
   DocStateStore,
   DocStatus,
   DroppedPagesDoc,
+  RunDocuments,
   FailedDoc,
   FolioRecord,
   FolioTally,
 } from "./doc-state.js";
-import { NON_TERMINAL_STATUSES } from "./doc-state.js";
+import { NON_TERMINAL_STATUSES, UNSPECIFIED_REASON } from "./doc-state.js";
 
 const SCHEMA = "sandbox_ingest_v2";
 const JOBS = `${SCHEMA}.document_ingest_job_v2`;
@@ -53,6 +55,9 @@ interface JobRow {
   requeues: number;
   pages_dropped: number;
   drop_reason: string | null;
+  paid_ocr_confirmed: boolean | null;
+  app_subtype: string | null;
+  app_doc_type: string | null;
   pages_done: string;
   pages_failed: string;
 }
@@ -74,8 +79,22 @@ function toDocRow(r: JobRow): DocRow {
     requeues: Number(r.requeues),
     pagesDropped: Number(r.pages_dropped),
     dropReason: r.drop_reason,
+    paidOcrConfirmed: r.paid_ocr_confirmed,
+    appSubtype: r.app_subtype,
+    appDocType: r.app_doc_type,
   };
 }
+
+/** The advisory-lock key serializing schema.sql across workers (see migrate). */
+const SCHEMA_LOCK_KEY = "sandbox_ingest_v2.schema";
+
+/** Postgres SQLSTATE of a transaction chosen as a deadlock victim. */
+const PG_DEADLOCK_DETECTED = "40P01";
+/** Applying the schema again after losing a deadlock: attempts and first backoff. */
+const MIGRATE_DEADLOCK_ATTEMPTS = 5;
+const MIGRATE_DEADLOCK_BACKOFF_MS = 100;
+
+const isDeadlock = (e: unknown): boolean => (e as { code?: unknown } | null)?.code === PG_DEADLOCK_DETECTED;
 
 /** Anything that runs a query: the pool, or one client of a transaction. */
 export interface Queryable {
@@ -95,12 +114,22 @@ export async function insertDocRows(db: Queryable, refs: DocSeed[]): Promise<voi
     const values: string[] = [];
     const params: unknown[] = [];
     batch.forEach((ref, idx) => {
-      const base = idx * 4;
-      values.push(`($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, 'queued')`);
-      params.push(ref.docJobId, ref.runId ?? null, ref.projectId, ref.ark);
+      const base = idx * 7;
+      values.push(
+        `($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, 'queued', $${base + 5}, $${base + 6}, $${base + 7})`,
+      );
+      params.push(
+        ref.docJobId,
+        ref.runId ?? null,
+        ref.projectId,
+        ref.ark,
+        ref.paidOcrConfirmed ?? null,
+        ref.subtype ?? null,
+        ref.docType ?? null,
+      );
     });
     await db.query(
-      `INSERT INTO ${JOBS} (doc_job_id, run_id, project_id, ark, status)
+      `INSERT INTO ${JOBS} (doc_job_id, run_id, project_id, ark, status, paid_ocr_confirmed, app_subtype, app_doc_type)
        VALUES ${values.join(", ")}
        ON CONFLICT (doc_job_id) DO NOTHING`,
       params,
@@ -111,25 +140,51 @@ export async function insertDocRows(db: Queryable, refs: DocSeed[]): Promise<voi
 export class PgDocState implements DocStateStore {
   constructor(private readonly pool: Pool) {}
 
-  /** Apply schema.sql (idempotent). Call once at startup. */
+  /**
+   * Apply schema.sql (idempotent). Call once at startup. Serialized across
+   * workers: two pods booting together (a rolling deploy) each ran the whole
+   * script, whose ALTERs take table locks in an order the other session's
+   * statements cross, and Postgres killed one with a deadlock. The transaction
+   * lock (pgbouncer-safe: it is released at COMMIT, not held by a session)
+   * makes the second boot wait for the first, then re-apply over its result.
+   *
+   * The ALTERs also queue behind a running ingest transaction, which takes the
+   * same tables in the other order; Postgres then picks one of the two as the
+   * deadlock victim. When that is the schema, it is nothing but a lost race,
+   * and applying it again (whole transaction, bounded, backed off) is correct:
+   * the script is idempotent. Any other error, or the last attempt, throws.
+   */
   async migrate(): Promise<void> {
     const here = dirname(fileURLToPath(import.meta.url));
     const sql = await readFile(join(here, "schema.sql"), "utf8");
-    await this.pool.query(sql);
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await this.applySchemaOnce(sql);
+        return;
+      } catch (e) {
+        if (!isDeadlock(e) || attempt === MIGRATE_DEADLOCK_ATTEMPTS) throw e;
+        await delay(MIGRATE_DEADLOCK_BACKOFF_MS * 2 ** (attempt - 1) * (1 + Math.random()));
+      }
+    }
   }
 
-  async upsertDoc(d: {
-    docJobId: string;
-    projectId: string;
-    ark: string;
-    runId?: string | null;
-  }): Promise<void> {
-    await this.pool.query(
-      `INSERT INTO ${JOBS} (doc_job_id, run_id, project_id, ark, status)
-       VALUES ($1, $2, $3, $4, 'queued')
-       ON CONFLICT (doc_job_id) DO NOTHING`,
-      [d.docJobId, d.runId ?? null, d.projectId, d.ark],
-    );
+  private async applySchemaOnce(sql: string): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [SCHEMA_LOCK_KEY]);
+      await client.query(sql);
+      await client.query("COMMIT");
+    } catch (e) {
+      await client.query("ROLLBACK");
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+
+  async upsertDoc(d: DocSeed): Promise<void> {
+    await insertDocRows(this.pool, [d]);
   }
 
   /**
@@ -374,6 +429,32 @@ export class PgDocState implements DocStateStore {
       pagesExpected: r.pages_expected,
       dropReason: r.drop_reason,
     }));
+  }
+
+  async listRunDocuments(runId: string): Promise<RunDocuments> {
+    const { rows } = await this.pool.query<{
+      ark: string;
+      status: DocStatus;
+      skip_reason: string | null;
+      pages: string;
+    }>(
+      `SELECT j.ark, j.status, j.skip_reason,
+              count(f.*) FILTER (WHERE f.ok) AS pages
+       FROM ${JOBS} j
+       LEFT JOIN ${FOLIOS} f ON f.doc_job_id = j.doc_job_id
+       WHERE j.run_id = $1 AND j.status IN ('done', 'skipped', 'excluded')
+       GROUP BY j.doc_job_id
+       ORDER BY j.ark ASC`,
+      [runId],
+    );
+    return {
+      registered: rows
+        .filter((r) => r.status === "done")
+        .map((r) => ({ ark: r.ark, pages: Number(r.pages) })),
+      notIndexed: rows
+        .filter((r) => r.status !== "done")
+        .map((r) => ({ ark: r.ark, reason: r.skip_reason ?? UNSPECIFIED_REASON })),
+    };
   }
 
   async donePageCount(runId: string): Promise<number> {

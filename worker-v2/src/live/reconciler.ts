@@ -304,11 +304,16 @@ export class Reconciler {
 
   /** Head of the pipeline: the exact DocRef shape the ingress seeds. */
   private async reseedMetadata(doc: DocRow): Promise<string> {
+    // What the ingress put on the ref and the row kept: the app's typing and the
+    // paid-OCR consent. Only what the row holds is put back (a NULL stays absent).
     const ref: DocRef = {
       projectId: doc.projectId,
       docJobId: doc.docJobId,
       ark: doc.ark,
       runId: doc.runId,
+      ...(doc.appSubtype !== null ? { subtype: doc.appSubtype } : {}),
+      ...(doc.appDocType !== null ? { docType: doc.appDocType } : {}),
+      ...(doc.paidOcrConfirmed !== null ? { paidOcrConfirmed: doc.paidOcrConfirmed } : {}),
     };
     await this.deps.queue.send(Q.metadata, ref);
     return Q.metadata;

@@ -48,6 +48,13 @@ export interface DocRow {
   /** Short cause description for `pagesDropped` (e.g. "hallucination
    *  détectée"); null while `pagesDropped` is 0. */
   dropReason: string | null;
+  /** The app's per-doc consent to the paid-OCR spend. null: the row predates the
+   *  column (or the seed carried none) — read as NOT confirmed. */
+  paidOcrConfirmed: boolean | null;
+  /** The subtype / docType the app sent with the doc (null: none, or the row
+   *  predates the columns). Kept so a sweep re-seed rebuilds the same DocRef. */
+  appSubtype: string | null;
+  appDocType: string | null;
 }
 
 /** The non-terminal doc statuses — a doc in one of these still owes the run work. */
@@ -101,17 +108,37 @@ export interface DocSeed {
   projectId: string;
   ark: string;
   runId?: string | null;
+  /** What the ingress put on the DocRef (see DocRef). Absent → stored NULL. */
+  subtype?: string | null;
+  docType?: string | null;
+  paidOcrConfirmed?: boolean | null;
 }
+
+/** One doc of a finished run that is in the index, with its registered page count. */
+export interface RegisteredDoc {
+  ark: string;
+  pages: number;
+}
+
+/** One doc of a finished run that is NOT in the index, and why (its skip reason). */
+export interface NotIndexedDoc {
+  ark: string;
+  reason: string;
+}
+
+/** Where every doc of a run ended: the terminal event's `documents`. */
+export interface RunDocuments {
+  registered: RegisteredDoc[];
+  notIndexed: NotIndexedDoc[];
+}
+
+/** The reason reported for a skipped doc that has none recorded (never expected). */
+export const UNSPECIFIED_REASON = "unspecified";
 
 export interface DocStateStore {
   /** Create/seed a doc row (idempotent on docJobId). `runId` groups the doc into
    *  its ingest_run; null/omitted for seed-CLI docs that have no run. */
-  upsertDoc(d: {
-    docJobId: string;
-    projectId: string;
-    ark: string;
-    runId?: string | null;
-  }): Promise<void>;
+  upsertDoc(d: DocSeed): Promise<void>;
   /**
    * Batch-seed doc rows for a run's ARKs in one round trip instead of N
    * sequential `upsertDoc` awaits — seeding hundreds of docs one at a time
@@ -209,6 +236,13 @@ export interface DocStateStore {
    * Ordered by ark for stable logs/output, mirroring `listFailedDocs`.
    */
   listDoneWithDrops(runId: string): Promise<DroppedPagesDoc[]>;
+  /**
+   * Where each doc of the run ended, for the terminal event: `registered` = the
+   * `done` docs with their ok-folio count; `notIndexed` = the `skipped` docs with
+   * their skip reason (a skip always has one). Ordered by ark. `failed` docs are
+   * not here: they ride `errors[]`.
+   */
+  listRunDocuments(runId: string): Promise<RunDocuments>;
   /** Total ok folios (registered pages) across the `done` docs of a run — the
    *  terminal callback's display-only `chunksWritten`. */
   donePageCount(runId: string): Promise<number>;

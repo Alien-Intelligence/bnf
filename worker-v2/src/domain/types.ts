@@ -26,6 +26,14 @@ export interface DocRef {
    *  `subtype`. When present it replaces the manifest-derived docType in the
    *  indexed metadata; lane routing still uses the manifest's. */
   docType?: string | null;
+  /**
+   * The app confirmed the paid-OCR spend for this doc (its ARK was in the
+   * request's `paidOcrArks`). Written to the doc row at ingress; the stages read
+   * the ROW, never this payload field — it is here so a seeded DocRef (seed CLI,
+   * tests) and a sweep re-seed can carry it into `upsertDoc`. Absent/null = not
+   * confirmed: nothing is paid for it.
+   */
+  paidOcrConfirmed?: boolean | null;
 }
 
 /** Document-level plan produced by the metadata stage, carried to the manifest/

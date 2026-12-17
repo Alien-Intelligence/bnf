@@ -99,7 +99,13 @@ async function bootWorker(db: Pool, url: string): Promise<Worker> {
   const queue = new PgBossQueue(pgPoolConfig(url));
   await queue.start();
   const docState = new PgDocState(db);
-  await docState.migrate();
+  try {
+    await docState.migrate();
+  } catch (e) {
+    // A failed boot must not leave pg-boss's pool and timers holding the process open.
+    await queue.stop();
+    throw e;
+  }
   const runStore = new PgRunStore(db);
   const blob = new MemoryBlobStore();
   const describer = new RecordingDescriber();

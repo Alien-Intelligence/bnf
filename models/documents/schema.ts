@@ -569,6 +569,12 @@ const INDEXATION_REASON_KEY: Record<string, string> = {
   ocr_quality_missing_sidecar: "indexFailed",
   ocr_quality_corrupt_sidecar: "indexFailed",
   ocr_quality_corrupt_metadata: "indexFailed",
+  // Left out of the index by the run, not failed (the worker's skip reasons):
+  // the librarian did not confirm the paid OCR; the ingestion was cancelled; the
+  // quota ran out.
+  paid_ocr_not_confirmed: "paidOcrNotConfirmed",
+  cancelled: "cancelled",
+  quota: "quota",
 }
 
 /**

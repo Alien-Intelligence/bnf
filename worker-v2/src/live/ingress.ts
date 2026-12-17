@@ -42,6 +42,17 @@ export interface ParsedIngestRequest {
   targetVersionId: string;
   appJobId: string;
   docs: IngestDoc[];
+  /**
+   * The ARKs the app confirmed the paid-OCR spend for (a subset of `docs`).
+   * Only these may reach Mistral. The empty list is a real answer: nothing is
+   * confirmed.
+   */
+  paidOcrArks: string[];
+  /**
+   * The request carried no `paidOcrArks` at all (an app older than the field):
+   * treated as an empty list — nothing is paid for — and reported by the caller.
+   */
+  paidOcrListAbsent: boolean;
   callbackUrl: string;
   callbackSecret: string;
 }
@@ -64,6 +75,28 @@ function nullableString(v: unknown): { ok: true; value: string | null } | { ok: 
   if (v === undefined || v === null) return { ok: true, value: null };
   const s = asString(v);
   return s === null ? { ok: false } : { ok: true, value: s };
+}
+
+/**
+ * `paidOcrArks`: absent → no confirmation at all; otherwise an array of
+ * non-blank strings, each of which is one of the request's own `added` ARKs (a
+ * confirmation for a doc that is not being ingested is a contract break, not
+ * something to ignore).
+ */
+function parsePaidOcrArks(
+  raw: unknown,
+  added: ReadonlySet<string>,
+): { ok: true; arks: string[] } | { ok: false; error: string } {
+  if (raw === undefined) return { ok: true, arks: [] };
+  if (!Array.isArray(raw)) return { ok: false, error: "paidOcrArks must be an array of ARKs" };
+  const arks: string[] = [];
+  for (const [i, v] of raw.entries()) {
+    const ark = asString(v);
+    if (!ark) return { ok: false, error: `paidOcrArks[${i}] must be a non-blank string` };
+    if (!added.has(ark)) return { ok: false, error: `paidOcrArks[${i}] is not in added` };
+    arks.push(ark);
+  }
+  return { ok: true, arks };
 }
 
 /**
@@ -104,9 +137,21 @@ export function parseIngestRequest(
     docs.push({ ark, subtype: subtype.value, docType });
   }
 
+  const paid = parsePaidOcrArks(b.paidOcrArks, new Set(docs.map((d) => d.ark)));
+  if (!paid.ok) return paid;
+
   return {
     ok: true,
-    value: { projectId, targetVersionId, appJobId, docs, callbackUrl, callbackSecret },
+    value: {
+      projectId,
+      targetVersionId,
+      appJobId,
+      docs,
+      paidOcrArks: paid.arks,
+      paidOcrListAbsent: b.paidOcrArks === undefined,
+      callbackUrl,
+      callbackSecret,
+    },
   };
 }
 
@@ -134,6 +179,7 @@ export async function createRunAndSeed(
   req: ParsedIngestRequest,
 ): Promise<IngressResult> {
   const runId = randomUUID();
+  const confirmed = new Set(req.paidOcrArks);
   const refs: DocRef[] = req.docs.map(({ ark, subtype, docType }) => ({
     projectId: req.projectId,
     docJobId: randomUUID(),
@@ -141,6 +187,7 @@ export async function createRunAndSeed(
     runId,
     subtype,
     docType,
+    paidOcrConfirmed: confirmed.has(ark),
   }));
 
   // ONE atomic write (RunStore.open): the run row and its doc rows, serialized

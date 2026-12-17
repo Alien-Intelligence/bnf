@@ -78,6 +78,25 @@ export const POST = withAuth(async (req, user, bouncer, ctx) => {
    `added_count`, `removed_count`, `targetVersionId`, `baseVersionId`.
 7. Enqueues the job onto the runner.
 
+**Paid OCR is confirmed per document.** The request to the worker always carries
+`paidOcrArks`: the ARKs (a subset of `added`) the librarian confirmed the paid-OCR
+spend for, empty when none. The worker pays Mistral for a document only when its
+ARK is listed, whatever the project's switch says and whatever the document turns
+out to be: a document whose metadata was unresolved when the delta was computed is
+sent to the worker (it may have text) but is never listed. A retry lists only the
+ARKs the source job had confirmed.
+
+The terminal event's `stats.documents` says where each document ended:
+`registered: [{ ark, pages }]` (in the index) and `notIndexed: [{ ark, reason }]`
+(skipped, with the worker's reason). `Document.indexedAt` is stamped from
+`registered`, and from `notIndexed` entries whose reason is permanent
+(`not_digitized`, `no_pages`, `page_count_unknown`, `metadata_unavailable`,
+`no_ocr_and_not_single_image`). Any other reason (`paid_ocr_not_confirmed`,
+`cancelled`, `quota`, anything new) leaves `indexedAt` null and the reason in
+`indexError`: the document stays in the next delta. The lists are not stored on
+`ingest_job.stats`. A worker that sends no `documents` (older than the field) is
+read as before: every added ARK that did not fail is indexed.
+
 ## The runner contract
 
 The runner technology is 🔶 (a queue + worker framework, a workflow engine,
