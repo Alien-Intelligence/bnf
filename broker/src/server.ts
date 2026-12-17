@@ -32,6 +32,9 @@
  * token failure, truncated/failed body) also emits exactly ONE JSON
  * `upstream_error` line on stdout (logger.ts) — never a path, query or
  * credential. The CSV above is unchanged; it is live code, not replaced.
+ * Every console line is JSON too (logger.ts `logEvent`): host and bucket only,
+ * a path solely on `unclassified_path` (a partner-API path outside every known
+ * API; no query), never a query string, userinfo or credential.
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 
@@ -190,7 +193,8 @@ async function handleFetch(req: IncomingMessage, res: ServerResponse): Promise<v
     // A partner-host path outside every known BnF API: never charged to a
     // guessed bucket, never sent on `global` alone (it could breach a quota we
     // do not model). Loud, because it means a client grew a new endpoint.
-    console.error(`[broker] unclassified partner-API path rejected: ${target.pathname}`);
+    // The pathname (no query, no userinfo) is the diagnostic: it names the endpoint.
+    logEvent("error", "unclassified_path", { upstream_host: target.host, path: target.pathname });
     calls.record({ ts: Date.now(), host: target.host, path: target.pathname, status: 403, bucket: null, authed: false, waitMs: 0, fetchMs: 0, retryAfter: null, note: "unclassified", acquired: [], shedBy: null });
     return send(res, 403, "text/plain", `unclassified partner-API path: ${target.pathname}`);
   }
@@ -259,7 +263,7 @@ async function handleFetch(req: IncomingMessage, res: ServerResponse): Promise<v
   try {
     upstream = await attemptFetch(false);
     if (upstream.status === 401 && plan.auth) {
-      console.warn(`[broker] 401 from ${target.host}${target.pathname} — re-minting token and retrying once`);
+      logEvent("warn", "token_remint", { bucket: plan.label, upstream_host: target.host });
       reminted = true;
       upstream = await attemptFetch(true);
     }
@@ -280,7 +284,7 @@ async function handleFetch(req: IncomingMessage, res: ServerResponse): Promise<v
     // The most specific bucket only, never `global` (plan.ts planFor).
     const until = retryAfterToEpochMs(retryAfter ?? undefined, config.rateLimitFallbackMs);
     buckets[plan.penalize].penalizeUntil(until);
-    console.warn(`[broker] 429 from ${target.host}${target.pathname} — bucket ${plan.penalize} frozen until ${new Date(until).toISOString()}`);
+    logEvent("warn", "bucket_frozen", { reason: "upstream_429", bucket: plan.penalize, upstream_host: target.host, frozen_until: new Date(until).toISOString() });
     note = "freeze";
   } else if (upstream.status === 403 && !plan.auth) {
     // An ungated host (gallica/oai/catalogue/data) 403 is a Cloudflare/captcha
@@ -290,7 +294,7 @@ async function handleFetch(req: IncomingMessage, res: ServerResponse): Promise<v
     // help, so it's mirrored through untouched.) See bnf-gallica-ip-throttle.
     const until = Date.now() + config.forbiddenBackoffMs;
     buckets[plan.penalize].penalizeUntil(until);
-    console.warn(`[broker] 403 (IP throttle) from ${target.host}${target.pathname} — bucket frozen ${config.forbiddenBackoffMs}ms`);
+    logEvent("warn", "bucket_frozen", { reason: "upstream_403", bucket: plan.penalize, upstream_host: target.host, frozen_until: new Date(until).toISOString() });
     note = "freeze_403";
   }
   log(upstream.status, note, waitMs, fetchMs, retryAfter);
@@ -361,5 +365,5 @@ export { server };
 
 server.listen(config.port, () => {
   const caps = BUCKET_NAMES.map((b) => `${b}=${config.rates[b].rpm}/${config.rates[b].burst}`).join(" ");
-  console.error(`[broker] listening on :${config.port} — api=${config.apiBaseUrl} caps (rpm/burst): ${caps}`);
+  logEvent("info", "listening", { port: config.port, api_host: partnerApiHost, caps_rpm_burst: caps });
 });

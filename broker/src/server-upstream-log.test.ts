@@ -30,6 +30,11 @@ function assertIsoTs(line: Record<string, unknown>): void {
 
 let lines: Array<Record<string, unknown>> = [];
 
+/** The `upstream_error` lines only: other events (`bucket_frozen`, `token_remint`…) ride alongside. */
+function upstreamErrors(): Array<Record<string, unknown>> {
+  return lines.filter((l) => l.event === "upstream_error");
+}
+
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const probe = createProbe();
@@ -65,6 +70,7 @@ before(async () => {
   useSink((line) => lines.push(JSON.parse(line) as Record<string, unknown>));
   ({ server } = await import("./server.js"));
   if (!server.listening) await new Promise<void>((resolve) => server.once("listening", resolve));
+  await new Promise<void>((resolve) => setImmediate(resolve)); // let the broker's own `listening` line land before the first reset
   baseUrl = `http://127.0.0.1:${port}`;
 });
 
@@ -86,8 +92,8 @@ async function fetchViaBroker(path: string): Promise<Response> {
 }
 
 function only(): Record<string, unknown> {
-  assert.equal(lines.length, 1, `expected exactly one line, got ${JSON.stringify(lines)}`);
-  const line = lines[0];
+  assert.equal(upstreamErrors().length, 1, `expected exactly one upstream_error line, got ${JSON.stringify(lines)}`);
+  const line = upstreamErrors()[0];
   assert.ok(line);
   assert.equal(line.event, "upstream_error");
   assert.equal(line.upstream_host, "gallica.bnf.fr");
@@ -183,6 +189,8 @@ test("a truncated upstream body: 502 body is fixed text", async () => {
 });
 
 test("an upstream 429 emits exactly one line, identifiable by status", async () => {
+  const consoleWarn = testMock.method(console, "warn");
+  const consoleError = testMock.method(console, "error");
   mock.get(UPSTREAM_ORIGIN).intercept({ path: /^\/x429/, method: "GET" }).reply(429, "slow down", { headers: { "retry-after": "120" } });
   const res = await fetchViaBroker("/x429");
   assert.equal(res.status, 429);
@@ -190,6 +198,22 @@ test("an upstream 429 emits exactly one line, identifiable by status", async () 
   assert.equal(line.level, "error");
   assert.equal(line.outcome, "http_status");
   assert.equal(line.upstream_status, 429);
+  assert.equal(consoleWarn.mock.callCount() + consoleError.mock.callCount(), 0, "no plain-text console line");
+  consoleWarn.mock.restore();
+  consoleError.mock.restore();
+
+  const frozen = lines.filter((l) => l.event === "bucket_frozen");
+  assert.equal(frozen.length, 1);
+  const freeze = frozen[0];
+  assert.ok(freeze);
+  assert.deepEqual(Object.keys(freeze).sort(), ["bucket", "event", "frozen_until", "level", "reason", "ts", "upstream_host"]);
+  assertIsoTs(freeze);
+  assert.equal(freeze.level, "warn");
+  assert.equal(freeze.reason, "upstream_429");
+  assert.equal(freeze.bucket, "external");
+  assert.equal(freeze.upstream_host, "gallica.bnf.fr");
+  assert.match(String(freeze.frozen_until), ISO_TS);
+  assert.ok(!JSON.stringify(freeze).includes("x429"), "no path in the line");
 });
 
 test("a request the broker sheds itself emits one `shed` line, not an upstream_error", async () => {

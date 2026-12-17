@@ -25,6 +25,11 @@ let server: Server;
 let baseUrl: string;
 let lines: Array<Record<string, unknown>> = [];
 
+/** The `upstream_error` lines only: other events (`bucket_frozen`, `token_remint`…) ride alongside. */
+function upstreamErrors(): Array<Record<string, unknown>> {
+  return lines.filter((l) => l.event === "upstream_error");
+}
+
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const probe = createProbe();
@@ -60,6 +65,7 @@ before(async () => {
   useSink((line) => lines.push(JSON.parse(line) as Record<string, unknown>));
   ({ server } = await import("./server.js"));
   if (!server.listening) await new Promise<void>((resolve) => server.once("listening", resolve));
+  await new Promise<void>((resolve) => setImmediate(resolve)); // let the broker's own `listening` line land before the first reset
   baseUrl = `http://127.0.0.1:${port}`;
 });
 
@@ -103,8 +109,8 @@ test("a failed OAuth mint emits one token_error line and leaks no secret", async
   const responseBody = await res.text();
   assert.equal(responseBody, "upstream_unavailable");
   for (const secret of [CLIENT_KEY, CLIENT_SECRET, BASIC, MINT_BODY_LEAK]) assert.ok(!responseBody.includes(secret), `response body must not contain ${secret}`);
-  assert.equal(lines.length, 1, `expected exactly one line, got ${JSON.stringify(lines)}`);
-  const line = lines[0];
+  assert.equal(upstreamErrors().length, 1, `expected exactly one upstream_error line, got ${JSON.stringify(lines)}`);
+  const line = upstreamErrors()[0];
   assert.ok(line);
   assert.equal(line.event, "upstream_error");
   assert.equal(line.outcome, "token_error");
@@ -129,8 +135,8 @@ test("401 → fresh token → retry still failing: exactly one line, retried tru
   const res = await fetchViaBroker();
 
   assert.equal(res.status, 500);
-  assert.equal(lines.length, 1, `expected exactly one line, got ${JSON.stringify(lines)}`);
-  const line = lines[0];
+  assert.equal(upstreamErrors().length, 1, `expected exactly one upstream_error line, got ${JSON.stringify(lines)}`);
+  const line = upstreamErrors()[0];
   assert.ok(line);
   assert.equal(line.outcome, "http_status");
   assert.equal(line.upstream_status, 500);
@@ -146,5 +152,34 @@ test("401 → fresh token → retry succeeds: no line", async () => {
   const res = await fetchViaBroker();
 
   assert.equal(res.status, 200);
-  assert.deepEqual(lines, []);
+  assert.deepEqual(upstreamErrors(), []);
+  assert.equal(lines.length, 1);
+  const remint = lines[0];
+  assert.ok(remint);
+  assert.deepEqual(Object.keys(remint).sort(), ["bucket", "event", "level", "ts", "upstream_host"]);
+  assert.equal(remint.event, "token_remint");
+  assert.equal(remint.level, "warn");
+  assert.equal(remint.bucket, "grapheData");
+  assert.equal(remint.upstream_host, "openapiproext.bnf.fr");
+  assert.match(String(remint.ts), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  assert.ok(!JSON.stringify(remint).includes(API_PATH), "no path in the line");
+});
+
+test("a partner-API path outside every known API: 403 and one unclassified_path line carrying the path only", async () => {
+  const res = await fetch(`${baseUrl}/fetch`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ url: `${API_ORIGIN}/nothing/known?token=query-secret-do-not-log` }),
+  });
+
+  assert.equal(res.status, 403);
+  assert.equal(lines.length, 1, `expected exactly one line, got ${JSON.stringify(lines)}`);
+  const line = lines[0];
+  assert.ok(line);
+  assert.deepEqual(Object.keys(line).sort(), ["event", "level", "path", "ts", "upstream_host"]);
+  assert.equal(line.event, "unclassified_path");
+  assert.equal(line.level, "error");
+  assert.equal(line.path, "/nothing/known");
+  assert.equal(line.upstream_host, "openapiproext.bnf.fr");
+  assert.ok(!JSON.stringify(line).includes("query-secret-do-not-log"), "no query in the line");
 });
