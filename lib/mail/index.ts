@@ -61,7 +61,7 @@ function envMailer(): Mailer {
   if (_mailer === null) {
     const config = parseMailConfig(process.env)
     const key = parseServiceAccountKey(process.env)
-    _mailer = createMailer(config, new GmailTransport(key, config.delegatedUser))
+    _mailer = createMailer(config, new GmailTransport(key, config.delegatedUser, { timeoutMs: config.sendTimeoutMs }))
   }
   return _mailer
 }

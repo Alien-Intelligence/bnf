@@ -16,15 +16,32 @@ export const GMAIL_SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/me
 
 const sendResponseSchema = z.object({ id: z.string().min(1) })
 
+export type GmailTransportOptions = {
+  /** Hard bound on EVERY HTTP request the client makes: the token exchange and the send. */
+  timeoutMs: number
+  /**
+   * TEST SEAM: replaces the HTTP layer (the global fetch) so the token endpoint
+   * and Gmail can be simulated without a network. Production never sets it.
+   */
+  fetchImplementation?: typeof fetch
+}
+
 export class GmailTransport implements MailTransport {
   private readonly client: JWT
 
-  constructor(key: ServiceAccountKey, delegatedUser: string) {
+  constructor(key: ServiceAccountKey, delegatedUser: string, options: GmailTransportOptions) {
     this.client = new JWT({
       email: key.clientEmail,
       key: key.privateKey,
       scopes: [GMAIL_SEND_SCOPE],
       subject: delegatedUser,
+      // google-auth-library shares one token request in flight and the client's
+      // transporter has no timeout by default: without this bound one hung
+      // exchange holds every later send until the process restarts.
+      transporterOptions: {
+        timeout: options.timeoutMs,
+        ...(options.fetchImplementation ? { fetchImplementation: options.fetchImplementation } : {}),
+      },
     })
   }
 
