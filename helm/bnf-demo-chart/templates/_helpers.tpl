@@ -285,3 +285,17 @@ DATABASE_URL built in database-externalsecret.yaml points sslrootcert here.
 {{- define "bnf-demo.databaseCaDir" -}}
 /etc/bnf-database
 {{- end -}}
+
+{{/*
+The app's BNF_MAIL: one JSON object, every key required (lib/mail/config.ts
+parses it strictly). Missing keys fail `helm template` instead of the pod.
+*/}}
+{{- define "bnf-demo.bnfMailJson" -}}
+{{- $m := required "config.mail is required" .Values.config.mail -}}
+{{- $out := dict -}}
+{{- range $key := list "senderAddress" "senderName" "replyTo" "delegatedUser" "sendTimeoutMs" -}}
+{{- $_ := set $out $key (required (printf "config.mail.%s is required" $key) (index $m $key)) -}}
+{{- end -}}
+{{- $_ := set $out "sendTimeoutMs" (int (index $out "sendTimeoutMs")) -}}
+{{- $out | toJson -}}
+{{- end -}}

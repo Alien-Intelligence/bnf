@@ -95,6 +95,18 @@ config:
     grapheRpm: 47       # data.bnf.fr SPARQL (graphe): 50/min
     maxWaitMs: 15000    # bounded wait before a call is shed with « quota saturé »; 1..60000 (checked at render and at boot)
 
+  # Transactional email (lib/mail): Gmail API, service account with domain-wide
+  # delegation. All keys required (rendered into BNF_MAIL). delegatedUser is the
+  # Workspace user the service account impersonates; senderAddress must be it or
+  # one of its aliases. sendTimeoutMs: 1..60000. The key itself is the secret
+  # property below (MAIL_SERVICE_ACCOUNT_KEY).
+  mail:
+    senderAddress: noreply@alien.club
+    senderName: Alien Intelligence × BnF
+    replyTo: noreply@alien.club
+    delegatedUser: noreply@alien.club
+    sendTimeoutMs: 15000
+
   # Data-cluster MCP — research RAG (Rechercher), required when clusterMode=real.
   # The research agent's rag_query tool queries this over dataset `bnf-<projectId>`.
   # Prod tenant bnf-corpus-demo-1784645041754 (cluster 113), migrated 2026-07-22.
@@ -533,6 +545,8 @@ secrets:
   bnfMcpTokenProperty: BNF_MCP_TOKEN
   # data-cluster bearer (RAG via datacluster MCP); shared with the worker.
   clusterBearerTokenProperty: CLUSTER_BEARER_TOKEN
+  # Gmail service account key JSON (lib/mail), env MAIL_SERVICE_ACCOUNT_KEY.
+  mailServiceAccountKeyProperty: MAIL_SERVICE_ACCOUNT_KEY
   # Optional — only consumed if config.langfusePublicKey is set.
   langfuseSecretKeyProperty: LANGFUSE_SECRET_KEY
   # OpenRouter API key — only pulled when config.agentProvider == "openrouter".
