@@ -1,6 +1,6 @@
 // tests/models/health/readiness.test.ts
 // ReadinessService: ready on a successful ping, unavailable on a failed or
-// overdue one, and one shared ping for concurrent probes.
+// overdue one, one shared ping for concurrent probes, and a fresh ping after a hung one.
 import { after, before, test } from "node:test"
 import assert from "node:assert/strict"
 
@@ -54,4 +54,19 @@ test("concurrent probes share one in-flight ping", async () => {
   release()
   assert.deepEqual(await probes, [{ status: "ready" }, { status: "ready" }])
   assert.equal(calls, 1)
+})
+
+test("a ping that hung past the deadline does not pin the next probe: it gets a fresh ping", async () => {
+  let calls = 0
+  const never = () => {
+    calls += 1
+    return new Promise<never>(() => undefined)
+  }
+  const fresh = async () => {
+    calls += 1
+    return 1
+  }
+  assert.deepEqual(await ReadinessService.check(never, 50), { status: "unavailable" })
+  assert.deepEqual(await ReadinessService.check(fresh, 500), { status: "ready" })
+  assert.equal(calls, 2, "the second probe must start its own ping, not wait on the stuck one")
 })
