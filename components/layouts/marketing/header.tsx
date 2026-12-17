@@ -1,7 +1,9 @@
 // components/layouts/marketing/header.tsx
 // LayoutMarketingHeader — the public pages' top bar: co-brand logos linking to
 // the landing, the language switch, and the two entry points (sign in, request
-// a demo). Public, so it carries no session-dependent content.
+// a demo). Public, so it carries no session-dependent content. The row wraps:
+// the French lockup + nav need 372px, more than a 320-390px phone offers, so
+// the nav drops under the logos there instead of leaving the viewport.
 
 import { useTranslations } from "next-intl"
 import { LayoutSharedBrandLogos } from "@/components/layouts/shared/brand-logos"
@@ -16,7 +18,7 @@ export function LayoutMarketingHeader() {
 
   return (
     <header className="border-b bg-background/80 backdrop-blur">
-      <div className="mx-auto flex h-14 w-full max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+      <div className="mx-auto flex min-h-14 w-full max-w-6xl flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-1.5 sm:px-6">
         <Link href={ROUTES.root} aria-label={t("home")} className="flex shrink-0 items-center gap-2 sm:gap-3">
           <LayoutSharedBrandLogos />
         </Link>
