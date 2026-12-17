@@ -2,8 +2,8 @@
 
 import { useCallback, useLayoutEffect, useMemo, useRef } from "react"
 import ReactMarkdown, { type Components } from "react-markdown"
-import remarkGfm from "remark-gfm"
-import rehypeSanitize from "rehype-sanitize"
+import { linkTargetProps } from "@/lib/markdown/links"
+import { MARKDOWN_PIPELINE } from "@/lib/markdown/pipeline"
 import {
   parseCitations,
   parseImageCitations,
@@ -62,8 +62,8 @@ const MD_COMPONENTS: Components = {
       {children}
     </h1>
   ),
-  h2: ({ children }) => (
-    <h2 className="mb-2.5 mt-6 text-[17px] font-semibold tracking-tight text-foreground first:mt-0">
+  h2: ({ id, children }) => (
+    <h2 id={id} className="mb-2.5 mt-6 text-[17px] font-semibold tracking-tight text-foreground first:mt-0">
       {children}
     </h2>
   ),
@@ -86,8 +86,8 @@ const MD_COMPONENTS: Components = {
       {children}
     </ol>
   ),
-  li: ({ children }) => (
-    <li className="flex gap-2.5 text-sm leading-[1.7] text-neutral-200 before:shrink-0 before:text-brand-teal before:content-['—']">
+  li: ({ id, children }) => (
+    <li id={id} className="flex gap-2.5 text-sm leading-[1.7] text-neutral-200 before:shrink-0 before:text-brand-teal before:content-['—']">
       <span className="min-w-0">{children}</span>
     </li>
   ),
@@ -190,7 +190,7 @@ export function NoteBody({
   const components: Components = useMemo(
     () => ({
       ...MD_COMPONENTS,
-      a: ({ href, children }) => {
+      a: ({ id, href, children }) => {
         if (href?.startsWith(CITE_HREF_PREFIX)) {
           const citation = citations[Number(href.slice(CITE_HREF_PREFIX.length))]
           if (citation) {
@@ -220,9 +220,9 @@ export function NoteBody({
         }
         return (
           <a
+            id={id}
             href={href}
-            target="_blank"
-            rel="noopener noreferrer"
+            {...linkTargetProps(href)}
             className="text-brand-teal underline underline-offset-2 hover:text-brand-teal/80"
           >
             {children}
@@ -266,8 +266,7 @@ export function NoteBody({
     <div className="max-w-none text-neutral-200">
       {hasLowOcr ? <CardNoteLowOcrBanner /> : null}
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        rehypePlugins={[rehypeSanitize]}
+        {...MARKDOWN_PIPELINE}
         components={components}
       >
         {markdown}

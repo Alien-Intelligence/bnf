@@ -1,14 +1,15 @@
 // components/layouts/docs/markdown.tsx
 // LayoutDocsMarkdown — renders one documentation page's markdown. A server
 // component: the page is static, nothing here needs the client. The content is
-// our own, rendered with the shared pipeline (lib/docs/markdown-pipeline.ts).
+// our own, rendered with the shared pipeline (lib/markdown/pipeline.ts).
 // In-app links (`/docs/...`) go through the
 // locale-aware Link so the `as-needed` prefix is honoured; anything else opens
 // in a new tab.
 
 import ReactMarkdown, { type Components } from "react-markdown"
 import { Link } from "@/i18n/navigation"
-import { DOCS_MARKDOWN_PIPELINE } from "@/lib/docs/markdown-pipeline"
+import { linkTargetProps } from "@/lib/markdown/links"
+import { MARKDOWN_PIPELINE } from "@/lib/markdown/pipeline"
 
 const DOCS_MD_COMPONENTS: Components = {
   h1: ({ children }) => (
@@ -62,7 +63,7 @@ const DOCS_MD_COMPONENTS: Components = {
       )
     }
     return (
-      <a href={href} target="_blank" rel="noopener noreferrer" className={className}>
+      <a href={href} {...linkTargetProps(href)} className={className}>
         {children}
       </a>
     )
@@ -71,7 +72,7 @@ const DOCS_MD_COMPONENTS: Components = {
 
 export function LayoutDocsMarkdown({ source }: { source: string }) {
   return (
-    <ReactMarkdown {...DOCS_MARKDOWN_PIPELINE} components={DOCS_MD_COMPONENTS}>
+    <ReactMarkdown {...MARKDOWN_PIPELINE} components={DOCS_MD_COMPONENTS}>
       {source}
     </ReactMarkdown>
   )

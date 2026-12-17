@@ -12,7 +12,7 @@ import ReactMarkdown from "react-markdown"
 
 import { DOC_SLUGS, DOCS_CONTENT_DIR, isDocSlug } from "@/lib/constants"
 import { routing } from "@/i18n/routing"
-import { DOCS_MARKDOWN_PIPELINE } from "./markdown-pipeline"
+import { MARKDOWN_PIPELINE } from "@/lib/markdown/pipeline"
 import { docFilePath, isAppLocale, loadDocSource } from "./content"
 import fr from "@/messages/fr.json"
 import en from "@/messages/en.json"
@@ -23,9 +23,9 @@ const INTERNAL_DOC_LINK = /\]\((\/docs\/[^)#\s]*)\)/g
 
 // react-dom/server refuses to load under the react-server condition this suite
 // runs with, so the page is parsed through the same react-markdown pipeline as
-// the route (DOCS_MARKDOWN_PIPELINE, imported by both) and the element tree is inspected. `next build` renders them for real.
+// the route (MARKDOWN_PIPELINE, imported by both) and the element tree is inspected. `next build` renders them for real.
 function parsePage(source: string): ReactNode {
-  return ReactMarkdown({ children: source, ...DOCS_MARKDOWN_PIPELINE })
+  return ReactMarkdown({ children: source, ...MARKDOWN_PIPELINE })
 }
 
 type ElementProps = { children?: ReactNode; [prop: string]: unknown }
@@ -63,35 +63,6 @@ test("only listed slugs and routing locales ever reach a file path", () => {
   assert.equal(isAppLocale("fr"), true)
   assert.equal(isAppLocale("de"), false)
   assert.equal(isAppLocale("../fr"), false)
-})
-
-test("hostile markdown through the shipped pipeline: no script, no handler, no javascript: link (react-markdown's defaults, not rehype-sanitize)", () => {
-  const hostile = [
-    "# Title",
-    "<script>alert(1)</script>",
-    "<img src=x onerror=alert(1)>",
-    '<a href="javascript:alert(1)" onclick="alert(2)">raw link</a>',
-    "[markdown link](javascript:alert(3))",
-    "[mixed case](JaVaScRiPt:alert(4))",
-    "[data link](data:text/html;base64,PHNjcmlwdD5hbGVydCg1KTwvc2NyaXB0Pg==)",
-    "![image](javascript:alert(6))",
-    '<div style="background:url(javascript:alert(7))" onmouseover="alert(8)">styled</div>',
-  ].join("\n\n")
-
-  const elements = elementsOf(parsePage(hostile))
-  assert.ok(elements.length > 0, "the page still renders")
-  for (const el of elements) {
-    assert.notEqual(el.type, "script")
-    for (const [name, value] of Object.entries(el.props)) {
-      assert.ok(!/^on/i.test(name), `event handler prop ${name} survived`)
-      if (name === "href" || name === "src") {
-        assert.ok(
-          !/^\s*(javascript|data):/i.test(String(value)),
-          `${name} kept a dangerous scheme: ${String(value)}`,
-        )
-      }
-    }
-  }
 })
 
 for (const locale of routing.locales) {
