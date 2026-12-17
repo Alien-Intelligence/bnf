@@ -337,7 +337,7 @@
         "read": "Consulter le corpus et mener ses propres recherches",
         "write": "En plus : modifier le corpus et lancer l'ingestion"
       },
-      "ownerNote": "Seul le propriétaire du projet, ou un administrateur, peut le partager ou le supprimer.",
+      "ownerNote": "Seul le propriétaire du projet, ou un administrateur, peut le partager.",
       "grant": "Partager",
       "granted": "« {group} » a maintenant accès au projet ({level}).",
       "currentHeading": "Groupes ayant accès ({count})",
@@ -830,7 +830,7 @@
     "intro": {
       "tag": "Étape 3 · Rechercher",
       "title": "Interrogez votre corpus",
-      "lead": "Dialoguez avec l'agent de recherche, ouvrez les sources citées sur la BnF, et constituez votre carnet de notes.",
+      "lead": "Dialoguez avec l'agent de recherche, consultez les sources citées, et constituez votre carnet de notes.",
       "points": {
         "ask": {
           "title": "Interrogez le corpus",
@@ -838,7 +838,7 @@
         },
         "cite": {
           "title": "Ouvrez les sources",
-          "text": "Chaque citation renvoie à l'ARK et au folio exacts : cliquez pour ouvrir le document sur la BnF (IIIF, Gallica)."
+          "text": "Chaque citation renvoie à l'ARK et au folio exacts : cliquez pour afficher la source dans l'application ; un lien du panneau ouvre le document sur Gallica."
         },
         "carnet": {
           "title": "Constituez votre carnet",
@@ -1068,7 +1068,7 @@
         "enable": "Activer",
         "enabled": "Océrisation incluse ✓",
         "overBudget": "Coût supérieur au budget ({ceiling} $)",
-        "footnote": "Facturé à la page, en dehors de votre abonnement. Le montant est un maximum : un document dont le nombre de pages n'est pas encore connu (un fascicule de presse, par exemple) est compté pour 300 vues, et le montant confirmé est celui qui est facturé. Désactivé par défaut.",
+        "footnote": "Facturé à la page, en dehors de votre abonnement. Le montant est un maximum : un document dont le nombre de pages n'est pas encore connu (un fascicule de presse, par exemple) est compté pour 300 vues, et le montant confirmé est celui qui est facturé.",
         "budget": "Budget plateforme : {spent} $ / {ceiling} $ utilisés"
       },
       "tech": {
@@ -1311,5 +1311,46 @@
       "signIn": "Se connecter",
       "requestDemo": "Demander une démonstration"
     }
+  },
+  "docs": {
+    "title": "Documentation",
+    "subtitle": "Comment constituer un corpus de la BnF, l'ingérer, puis l'interroger avec des sources citées.",
+    "nav": {
+      "label": "Pages de documentation",
+      "signIn": "Se connecter",
+      "previous": "Page précédente",
+      "next": "Page suivante",
+      "pager": "Navigation entre les pages"
+    },
+    "pages": {
+      "getting-started": {
+        "title": "Prendre en main",
+        "summary": "Projets, corpus, notes : ce qu'il faut savoir avant de commencer."
+      },
+      "three-steps": {
+        "title": "Les trois étapes",
+        "summary": "Constituer, Ingérer, Rechercher : ce que fait chaque étape."
+      },
+      "inventaire": {
+        "title": "Dresser un inventaire",
+        "summary": "Retrouver et décrire tout ce que les collections contiennent sur un sujet."
+      },
+      "synthese-sourcee": {
+        "title": "Rédiger une synthèse sourcée",
+        "summary": "Répondre à une question historique avec une source par affirmation."
+      },
+      "press": {
+        "title": "Travailler sur la presse",
+        "summary": "Constituer un corpus de numéros de périodiques, et non de titres."
+      },
+      "sharing": {
+        "title": "Partager un projet",
+        "summary": "Donner accès à un groupe, en lecture seule ou en édition."
+      }
+    }
+  },
+  "markdown": {
+    "footnoteLabel": "Notes de bas de page",
+    "footnoteBackLabel": "Retour à la référence {index}"
   }
 }

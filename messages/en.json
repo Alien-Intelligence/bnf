@@ -337,7 +337,7 @@
         "read": "Consult the corpus and run their own research",
         "write": "Also: change the corpus and run ingestion"
       },
-      "ownerNote": "Only the project's owner, or an administrator, can share or delete it.",
+      "ownerNote": "Only the project's owner, or an administrator, can share it.",
       "grant": "Share",
       "granted": "“{group}” now has access to the project ({level}).",
       "currentHeading": "Groups with access ({count})",
@@ -830,7 +830,7 @@
     "intro": {
       "tag": "Step 3 · Research",
       "title": "Query your corpus",
-      "lead": "Chat with the research agent, open cited sources on the BnF, and build your research journal.",
+      "lead": "Chat with the research agent, read the cited sources, and build your research journal.",
       "points": {
         "ask": {
           "title": "Query the corpus",
@@ -838,7 +838,7 @@
         },
         "cite": {
           "title": "Open the sources",
-          "text": "Each citation points to the exact ARK and folio: click to open the document on the BnF (IIIF, Gallica)."
+          "text": "Each citation points to the exact ARK and folio: click to show the source in the application; a link in the panel opens the document on Gallica."
         },
         "carnet": {
           "title": "Build your journal",
@@ -1068,7 +1068,7 @@
         "enable": "Enable",
         "enabled": "OCR included ✓",
         "overBudget": "Cost exceeds the budget (${ceiling})",
-        "footnote": "Billed per page, outside your subscription. The amount is a maximum: a document whose page count is not known yet (such as a press issue) is counted at 300 folios, and the confirmed amount is what is charged. Off by default.",
+        "footnote": "Billed per page, outside your subscription. The amount is a maximum: a document whose page count is not known yet (such as a press issue) is counted at 300 folios, and the confirmed amount is what is charged.",
         "budget": "Platform budget: ${spent} / ${ceiling} used"
       },
       "tech": {
@@ -1311,5 +1311,46 @@
       "signIn": "Sign in",
       "requestDemo": "Request a demo"
     }
+  },
+  "docs": {
+    "title": "Documentation",
+    "subtitle": "How to build a corpus from the BnF, ingest it, then question it with cited sources.",
+    "nav": {
+      "label": "Documentation pages",
+      "signIn": "Sign in",
+      "previous": "Previous page",
+      "next": "Next page",
+      "pager": "Page-to-page navigation"
+    },
+    "pages": {
+      "getting-started": {
+        "title": "Getting started",
+        "summary": "Projects, corpus, notes: what to know before you begin."
+      },
+      "three-steps": {
+        "title": "The three steps",
+        "summary": "Build, Ingest, Research: what each step does."
+      },
+      "inventaire": {
+        "title": "Building an inventory",
+        "summary": "Find and describe everything the collections hold on a subject."
+      },
+      "synthese-sourcee": {
+        "title": "Writing a sourced synthesis",
+        "summary": "Answer a historical question with a source behind every claim."
+      },
+      "press": {
+        "title": "Working with the press",
+        "summary": "Build a corpus of periodical issues, not titles."
+      },
+      "sharing": {
+        "title": "Sharing a project",
+        "summary": "Give a group read-only or edit access."
+      }
+    }
+  },
+  "markdown": {
+    "footnoteLabel": "Footnotes",
+    "footnoteBackLabel": "Back to reference {index}"
   }
 }
