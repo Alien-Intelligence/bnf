@@ -4,10 +4,12 @@
 // pages, on any machine zone. Asserted per locale, so each is proven alone.
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { createFormatter, type DateTimeFormatOptions } from "use-intl/core"
+import { createFormatter, createTranslator, type DateTimeFormatOptions } from "use-intl/core"
 
 import { APP_TIME_ZONE } from "@/lib/constants"
-import { formatDay, formatRelative } from "@/lib/format"
+import en from "@/messages/en.json"
+import fr from "@/messages/fr.json"
+import { formatDay, formatRelative, formatUsd } from "@/lib/format"
 
 const NOW = new Date(Date.UTC(2026, 11, 17, 12, 0, 0))
 const MIN = 60_000
@@ -84,4 +86,26 @@ test("en: formatDay prints the app-zone day, medium by default", () => {
 test("fr: formatDay prints the app-zone day, medium by default", () => {
   assert.equal(day("fr", LATE), "17 nov. 2026")
   assert.equal(day("fr", LATE, { day: "numeric", month: "numeric", year: "numeric" }), "17/11/2026")
+})
+
+// Money: the paid-OCR cost and budget lines, through the real messages.
+const NNBSP = "\u202f"
+const usd = (locale: "fr" | "en", amount: number, whole = false) =>
+  formatUsd(createFormatter({ locale, timeZone: APP_TIME_ZONE, now: NOW }), amount, whole)
+const budgetLine = (locale: "fr" | "en") => {
+  const messages = locale === "en" ? en : fr
+  const t = createTranslator({ locale, messages, namespace: "ingest.panel.advanced" })
+  return t("budget", { spent: usd(locale, 1234.5), ceiling: usd(locale, 5000) })
+}
+
+test("en: USD amounts use the English grouping and the $ sign once", () => {
+  assert.equal(usd("en", 1234.5), "$1,234.50")
+  assert.equal(usd("en", 5000, true), "$5,000")
+  assert.equal(budgetLine("en"), "Platform budget: $1,234.50 / $5,000.00 used")
+})
+
+test("fr: USD amounts use the French grouping and the currency once", () => {
+  assert.equal(usd("fr", 1234.5), `1${NNBSP}234,50\u00a0$US`)
+  assert.equal(usd("fr", 5000, true), `5${NNBSP}000\u00a0$US`)
+  assert.equal(budgetLine("fr"), `Budget plateforme : 1${NNBSP}234,50\u00a0$US / 5${NNBSP}000,00\u00a0$US utilisés`)
 })

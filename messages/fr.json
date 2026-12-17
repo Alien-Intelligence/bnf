@@ -1064,12 +1064,12 @@
         "explain": "{count, plural, one {# document textuel de votre sélection n'a pas de texte lisible} other {# documents textuels de votre sélection n'ont pas de texte lisible}}. Un service d'océrisation payant peut les rendre consultables.",
         "docsLabel": "Documents concernés",
         "costLabel": "Coût maximum",
-        "cost": "jusqu'à {cost} $",
+        "cost": "jusqu'à {cost}",
         "enable": "Activer",
         "enabled": "Océrisation incluse ✓",
-        "overBudget": "Coût supérieur au budget ({ceiling} $)",
+        "overBudget": "Coût supérieur au budget ({ceiling})",
         "footnote": "Facturé à la page, en dehors de votre abonnement. Le montant est un maximum : un document dont le nombre de pages n'est pas encore connu (un fascicule de presse, par exemple) est compté pour 300 vues, et le montant confirmé est celui qui est facturé.",
-        "budget": "Budget plateforme : {spent} $ / {ceiling} $ utilisés"
+        "budget": "Budget plateforme : {spent} / {ceiling} utilisés"
       },
       "tech": {
         "toggle": "Détails techniques",
@@ -1098,12 +1098,12 @@
     },
     "paidOcr": {
       "confirmTitle": "Océrisation à la demande",
-      "confirmBody": "{count, plural, one {# document numérisé sans couche OCR sera transcrit} other {# documents numérisés sans couche OCR seront transcrits}} via Mistral OCR. Ce traitement a un coût pour la plateforme pouvant atteindre {cost} $ US (un document dont le nombre de pages est inconnu est compté pour 300 vues, et le montant confirmé est celui qui est facturé) — à utiliser à bon escient. Lancer l'océrisation ?",
+      "confirmBody": "{count, plural, one {# document numérisé sans couche OCR sera transcrit} other {# documents numérisés sans couche OCR seront transcrits}} via Mistral OCR. Ce traitement a un coût pour la plateforme pouvant atteindre {cost} (un document dont le nombre de pages est inconnu est compté pour 300 vues, et le montant confirmé est celui qui est facturé) — à utiliser à bon escient. Lancer l'océrisation ?",
       "confirm": "Confirmer et lancer",
       "confirming": "Lancement…",
       "dismiss": "Annuler",
       "budgetTitle": "Budget OCR dépassé",
-      "budgetBody": "Cette transcription (jusqu'à {cost} $) dépasserait le budget OCR du projet (déjà dépensé {spent} $ sur un plafond de {ceiling} $).",
+      "budgetBody": "Cette transcription (jusqu'à {cost}) dépasserait le budget OCR du projet (déjà dépensé {spent} sur un plafond de {ceiling}).",
       "close": "Fermer"
     },
     "queue": {

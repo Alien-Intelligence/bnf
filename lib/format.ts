@@ -76,3 +76,17 @@ export function formatDay(
 ): string {
   return format.dateTime(typeof date === "string" ? new Date(date) : date, options)
 }
+
+/**
+ * A US-dollar amount in the page locale ("$1,234.50" / "1 234,50 $US"). The
+ * paid-OCR costs and budgets are billed in USD whatever the page language, so
+ * the currency is fixed and only the grouping, separators and symbol follow the
+ * locale. `whole` drops the cents for a round ceiling.
+ */
+export function formatUsd(format: IntlFormatter, amount: number, whole = false): string {
+  return format.number(amount, {
+    style: "currency",
+    currency: "USD",
+    ...(whole ? { maximumFractionDigits: 0 } : {}),
+  })
+}

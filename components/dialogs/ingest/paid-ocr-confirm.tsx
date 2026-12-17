@@ -9,7 +9,8 @@
 //   • "budget"  — server backstop: the opt-in slipped through over budget.
 //     Informational; the regular ingest can still run with the opt-in dropped.
 
-import { useTranslations } from "next-intl"
+import { useFormatter, useTranslations } from "next-intl"
+import { formatUsd } from "@/lib/format"
 import {
   Dialog,
   DialogContent,
@@ -39,6 +40,7 @@ export function DialogIngestPaidOcrConfirm({
   isPending,
 }: Props) {
   const t = useTranslations("ingest.paidOcr")
+  const format = useFormatter()
 
   return (
     <Dialog open={state !== null} onOpenChange={onOpenChange}>
@@ -50,14 +52,14 @@ export function DialogIngestPaidOcrConfirm({
           <DialogDescription>
             {state?.mode === "budget"
               ? t("budgetBody", {
-                  cost: state.usd.toFixed(2),
-                  spent: state.spentUsd.toFixed(2),
-                  ceiling: state.ceilingUsd.toFixed(2),
+                  cost: formatUsd(format, state.usd),
+                  spent: formatUsd(format, state.spentUsd),
+                  ceiling: formatUsd(format, state.ceilingUsd),
                 })
               : state?.mode === "confirm"
                 ? t("confirmBody", {
                     count: state.docCount,
-                    cost: state.usd.toFixed(2),
+                    cost: formatUsd(format, state.usd),
                   })
                 : ""}
           </DialogDescription>
