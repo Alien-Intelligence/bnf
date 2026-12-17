@@ -58,6 +58,7 @@ function note(citations: Citation[]): NoteWithCitations {
     updatedAt: new Date("2026-10-01T00:00:00Z"),
     pinned: false,
     citationCount: citations.length,
+    createdById: null,
     citations,
   }
 }
