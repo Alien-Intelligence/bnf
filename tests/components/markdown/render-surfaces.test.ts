@@ -109,3 +109,16 @@ for (const surface of SURFACE_NAMES) {
     assert.match(hostile, /piege/, "the text of the removed link stays visible")
   })
 }
+
+test("notes: the footnote list is numbered, like docs and chat, not dashed", () => {
+  const { blocks } = RENDERED.notes
+  const lists = [...blocks.matchAll(/<ol\b[^>]*>([\s\S]*?)<\/ol>/g)]
+  assert.equal(lists.length, 2)
+  for (const [, items] of lists) {
+    for (const [tag] of items.matchAll(/<li\b[^>]*>/g)) {
+      const classes = attributes(tag).get("class") ?? ""
+      assert.doesNotMatch(classes, /content-\[/, "an ordered item carries the em-dash bullet")
+      assert.doesNotMatch(classes, /(^|\s)flex(\s|$)/, "display:flex removes the list marker")
+    }
+  }
+})
