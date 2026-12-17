@@ -1,8 +1,11 @@
 /**
  * Structured logger for the broker — one JSON object per line on stdout, the
  * same shape as worker-v2's logger (`{level, event, ...fields}`) so SigNoz
- * parses broker and worker lines identically. Only `upstreamError` exists
- * today: the line a SigNoz alert counts for the BnF 429 / failure rate.
+ * parses broker and worker lines identically. `upstream_error` is the line a
+ * SigNoz alert counts for the BnF 429 / failure rate; `shed` is the broker's
+ * own refusal (kept a separate event so that alert stays upstream-only); the
+ * rest are operational events (`logEvent`). No line carries a URL query,
+ * userinfo, credential or error message.
  *
  * The sink is swappable so tests capture lines instead of writing stdout.
  */
@@ -59,6 +62,26 @@ export function useSink(next: Sink): () => void {
 /** Level: 429 and 5xx-class/transport failures are `error`; other non-2xx are `warn`. */
 function levelFor(f: UpstreamErrorFields): "warn" | "error" {
   return f.outcome === "http_status" && f.upstream_status < 500 && f.upstream_status !== 429 ? "warn" : "error";
+}
+
+/** The fields of one `shed` line: a request the broker refused itself, nothing sent upstream. */
+export interface ShedFields {
+  /** The plan's most specific bucket (`plan.label`) — the route the request was charged to. */
+  bucket: string;
+  /** The bucket that could not grant a token within the wait budget (may be `global`). */
+  shed_by: string;
+  /** The `Retry-After` the broker answered with, in ms (whole seconds, at least 1 s). */
+  retry_after_ms: number;
+}
+
+/** Emit exactly one `shed` line (the broker's own 429). */
+export function logShed(fields: ShedFields): void {
+  sink(JSON.stringify({ level: "warn", event: "shed", ts: new Date().toISOString(), ...fields }));
+}
+
+/** A free-form operational event; `fields` must hold no URL query, credential or error text. */
+export function logEvent(level: "info" | "warn" | "error", event: string, fields: Record<string, string | number | boolean>): void {
+  sink(JSON.stringify({ level, event, ts: new Date().toISOString(), ...fields }));
 }
 
 /** Emit exactly one `upstream_error` line. */

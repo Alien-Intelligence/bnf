@@ -107,6 +107,9 @@ test("a failed OAuth mint emits one token_error line and leaks no secret", async
   assert.equal(line.outcome, "token_error");
   assert.equal(line.upstream_status, 0);
   assert.equal(line.error_kind, "TokenError");
+  assert.deepEqual(Object.keys(line).sort(), ["bucket", "error_kind", "event", "latency_ms", "level", "outcome", "retried", "ts", "upstream_host", "upstream_status"]);
+  assert.match(String(line.ts), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  assert.equal(new Date(String(line.ts)).toISOString(), line.ts);
   assert.equal(line.bucket, "grapheData");
   assert.equal(line.upstream_host, "openapiproext.bnf.fr");
   const raw = JSON.stringify(line);

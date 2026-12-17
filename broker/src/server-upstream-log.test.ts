@@ -2,7 +2,7 @@
  * The `upstream_error` log line: exactly one JSON line per non-2xx upstream
  * outcome on POST /fetch, none on a 2xx. Same harness as server.test.ts (own
  * process, upstream replaced by an undici MockAgent). The 429 test is last: it
- * freezes the `external` bucket.
+ * freezes the `external` bucket, so the shed test follows it.
  */
 import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
@@ -17,6 +17,17 @@ const SECRET_QUERY = "ark=secret-identifier&token=abc123";
 let mock: MockAgent;
 let server: Server;
 let baseUrl: string;
+const ISO_TS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const UPSTREAM_ERROR_KEYS = ["bucket", "event", "latency_ms", "level", "outcome", "retried", "ts", "upstream_host", "upstream_status"];
+
+/** `ts` is an ISO-8601 UTC instant that round-trips through Date unchanged. */
+function assertIsoTs(line: Record<string, unknown>): void {
+  assert.equal(typeof line.ts, "string");
+  const ts = String(line.ts);
+  assert.match(ts, ISO_TS);
+  assert.equal(new Date(ts).toISOString(), ts);
+}
+
 let lines: Array<Record<string, unknown>> = [];
 
 function freePort(): Promise<number> {
@@ -83,6 +94,9 @@ function only(): Record<string, unknown> {
   assert.equal(line.bucket, "external");
   assert.equal(line.retried, false);
   assert.equal(typeof line.latency_ms, "number");
+  assertIsoTs(line);
+  const expectedKeys = line.error_kind === undefined ? UPSTREAM_ERROR_KEYS : [...UPSTREAM_ERROR_KEYS, "error_kind"].sort();
+  assert.deepEqual(Object.keys(line).sort(), expectedKeys);
   const raw = JSON.stringify(line);
   assert.ok(!raw.includes("secret-identifier") && !raw.includes("abc123") && !raw.includes("/x"), "no path/query in the line");
   return line;
@@ -133,4 +147,25 @@ test("an upstream 429 emits exactly one line, identifiable by status", async () 
   assert.equal(line.level, "error");
   assert.equal(line.outcome, "http_status");
   assert.equal(line.upstream_status, 429);
+});
+
+test("a request the broker sheds itself emits one `shed` line, not an upstream_error", async () => {
+  // The 429 above froze `external` for 120 s, beyond the 50 ms acquire budget:
+  // this request is refused by the broker and never reaches the (empty) mock.
+  const res = await fetchViaBroker("/xshed");
+
+  assert.equal(res.status, 429);
+  assert.equal(lines.length, 1, `expected exactly one line, got ${JSON.stringify(lines)}`);
+  const line = lines[0];
+  assert.ok(line);
+  assert.deepEqual(Object.keys(line).sort(), ["bucket", "event", "level", "retry_after_ms", "shed_by", "ts"]);
+  assertIsoTs(line);
+  assert.equal(line.event, "shed");
+  assert.equal(line.level, "warn");
+  assert.equal(line.bucket, "external");
+  assert.equal(line.shed_by, "external");
+  assert.equal(line.retry_after_ms, Number(res.headers.get("retry-after")) * 1000);
+  assert.ok(Number(line.retry_after_ms) >= 119_000 && Number(line.retry_after_ms) <= 120_000);
+  const raw = JSON.stringify(line);
+  assert.ok(!raw.includes("secret-identifier") && !raw.includes("abc123") && !raw.includes("/xshed"), "no path/query in the line");
 });

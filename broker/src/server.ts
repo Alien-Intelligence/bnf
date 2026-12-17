@@ -27,7 +27,8 @@
  * refill time in whole seconds (>= 1), so callers back off by the real wait
  * instead of guessing. No header otherwise.
  *
- * Alerting: every non-2xx upstream outcome (HTTP status, timeout, network or
+ * Alerting: a request the broker sheds itself emits one `shed` line (a separate
+ * event, so the upstream-429 alert stays upstream-only); every non-2xx upstream outcome (HTTP status, timeout, network or
  * token failure, truncated/failed body) also emits exactly ONE JSON
  * `upstream_error` line on stdout (logger.ts) — never a path, query or
  * credential. The CSV above is unchanged; it is live code, not replaced.
@@ -40,7 +41,7 @@ import { isAllowedUpstream } from "./config.js";
 import { config, partnerApiHost } from "./env.js";
 import { truncatedBodyError } from "./body.js";
 import { CallLog } from "./calls.js";
-import { logUpstreamError, type UpstreamOutcome } from "./logger.js";
+import { logShed, logUpstreamError, type UpstreamOutcome } from "./logger.js";
 import { BUCKET_NAMES, createBuckets, planFor, type BucketName } from "./plan.js";
 import { acquireAll, BucketShedError, retryAfterToEpochMs } from "./rate.js";
 import { getAuthHeader, invalidateToken } from "./token.js";
@@ -202,12 +203,14 @@ async function handleFetch(req: IncomingMessage, res: ServerResponse): Promise<v
       // tokens the plan had already taken were refunded (acquireAll).
       const shedBy = BUCKET_NAMES.find((b) => b === e.shedBy) ?? null;
       log(429, "shed", Date.now() - tAcquireStart, 0, null, shedBy);
+      const retryAfterSeconds = shedRetryAfterSeconds(e.neededMs);
+      logShed({ bucket: plan.label, shed_by: e.shedBy, retry_after_ms: Number(retryAfterSeconds) * 1000 });
       return send(
         res,
         429,
         "text/plain",
         `broker rate budget exhausted (${e.shedBy}): ${e.message}`,
-        shedRetryAfterSeconds(e.neededMs),
+        retryAfterSeconds,
       );
     }
     throw e;
