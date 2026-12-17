@@ -73,8 +73,12 @@ async function conflictFor(input: CreateOrganizationInput, original: unknown): P
 export class OrganizationService {
   /**
    * The plan rules (platform org, trial end, period anchor) are enforced by the
-   * table's CHECKs, not re-implemented here: a violating insert throws. A taken slug is the one failure with a typed
-   * error, because an admin can act on it.
+   * table's CHECKs, not re-implemented here: a violating insert throws. Two
+   * failures have a typed error, because an admin can act on them:
+   * OrganizationSlugTakenError (the slug is taken; checked first when both
+   * collide) and OrganizationPlatformOrgTakenError (the platform organization
+   * already backs another organization). When the conflicting row vanished
+   * before the lookups, the original unique-violation error is rethrown.
    */
   static async create(input: CreateOrganizationInput): Promise<Organization> {
     try {
@@ -86,10 +90,18 @@ export class OrganizationService {
   }
 
   /**
-   * Granting an already-granted feature is idempotent and keeps the original
-   * grant (who and when): the (orgId, feature) primary key makes the upsert a
-   * no-op update. The type narrows callers; the runtime guard stays for untyped
-   * ones (request bodies), and an unknown name throws before touching the database.
+   * Granting an already-granted feature is idempotent and keeps the first grant
+   * (who and when): a re-grant must never rewrite who granted the feature first.
+   * The insert is INSERT ... ON CONFLICT DO NOTHING (createMany skipDuplicates),
+   * decided by the (orgId, feature) primary key inside the database, so concurrent
+   * first grants cannot raise P2002. Prisma's upsert is not used: for this composite
+   * key it runs a select then an insert, and two callers that both miss the select
+   * collide on the insert. The stored row is read back after the insert, so every
+   * caller gets the one winning grant. If a revoke deletes the row between the two
+   * statements the read-back throws (P2025): the revoke came after the grant, and the
+   * caller is told rather than handed a grant that no longer exists.
+   * The type narrows callers; the runtime guard stays for untyped ones (request
+   * bodies), and an unknown name throws before touching the database.
    */
   static async grantFeature(
     orgId: string,
@@ -98,11 +110,11 @@ export class OrganizationService {
   ): Promise<OrganizationFeature> {
     if (!isFeatureName(feature)) throw new UnknownOrganizationFeatureError(feature)
 
-    return prisma.organizationFeature.upsert({
-      where: { orgId_feature: { orgId, feature } },
-      create: { orgId, feature, grantedById },
-      update: {},
+    await prisma.organizationFeature.createMany({
+      data: [{ orgId, feature, grantedById }],
+      skipDuplicates: true,
     })
+    return prisma.organizationFeature.findUniqueOrThrow({ where: { orgId_feature: { orgId, feature } } })
   }
 
   /**

@@ -155,6 +155,46 @@ test("primary key (orgId, feature): a second row is refused at the database, a s
   assert.equal((await OrganizationService.listFeatures(org.id)).length, 1)
 })
 
+test("concurrent first grants of one feature all succeed and keep the first granter", async () => {
+  const other = await createTestUser()
+  const roundOrgIds: string[] = []
+  try {
+    // One fresh (org, feature) per round: the first grant is the contended insert. Several
+    // rounds because the race window is the database round trip, so a single round can
+    // slip through; the pre-fix service fails nearly every round.
+    for (let round = 0; round < 5; round += 1) {
+      const org = await freshOrg()
+      roundOrgIds.push(org.id)
+      const feature = ORGANIZATION_FEATURE.BNF_TOOLS
+      const grants = await Promise.all(
+        Array.from({ length: 8 }, (_, i) =>
+          OrganizationService.grantFeature(org.id, feature, i % 2 === 0 ? admin.id : other.id),
+        ),
+      )
+      const stored = await OrganizationService.listFeatures(org.id)
+      assert.equal(stored.length, 1)
+      for (const grant of grants) {
+        assert.equal(grant.grantedById, stored[0].grantedById, "every caller sees the one stored grant")
+        assert.equal(grant.grantedAt.getTime(), stored[0].grantedAt.getTime())
+      }
+    }
+  } finally {
+    // organization_feature.granted_by_id is ON DELETE RESTRICT: the grants go (with their org) before the user.
+    await prisma.organization.deleteMany({ where: { id: { in: roundOrgIds } } })
+    await deleteTestUser(other.id)
+  }
+})
+
+test("a feature revoked right after its grant is idempotent: concurrent revokes both succeed", async () => {
+  const org = await freshOrg()
+  await OrganizationService.grantFeature(org.id, ORGANIZATION_FEATURE.BNF_TOOLS, admin.id)
+  await Promise.all([
+    OrganizationService.revokeFeature(org.id, ORGANIZATION_FEATURE.BNF_TOOLS),
+    OrganizationService.revokeFeature(org.id, ORGANIZATION_FEATURE.BNF_TOOLS),
+  ])
+  assert.deepEqual(await OrganizationService.listFeatures(org.id), [])
+})
+
 test("feature names come from ORGANIZATION_FEATURE: an unknown one is refused, granted or revoked", async () => {
   const org = await freshOrg()
   await assert.rejects(
