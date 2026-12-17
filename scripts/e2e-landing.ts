@@ -13,6 +13,13 @@
 //
 // Base URL: `E2E_BASE_URL` when set, else the app's own `APP_URL`. No silent
 // default: a wrong port would make every assertion read as a regression.
+//
+// Build-time vs runtime host: the Docker image is built with a placeholder
+// APP_URL and run with the real one, so nothing public may bake the build
+// host in. To prove it, build with one APP_URL, start with another, and pass
+// the build one as `E2E_BUILD_APP_URL`: every public response (landing HTML,
+// robots.txt, sitemap.xml) must then carry the runtime host and never the
+// build one. Without it that check is skipped (and reported as such).
 import { randomUUID } from "node:crypto"
 import { routing } from "@/i18n/routing"
 import { prisma } from "@/lib/db"
@@ -33,6 +40,7 @@ const RUN_DEADLINE_MS = 300_000
 const RUN_DEADLINE = AbortSignal.timeout(RUN_DEADLINE_MS)
 
 const BASE = resolveBase()
+const BUILD_APP_URL = process.env["E2E_BUILD_APP_URL"]?.replace(/\/+$/, "") ?? null
 
 const MESSAGES = { fr: fr.landing, en: en.landing } satisfies Record<(typeof APP_LOCALES)[number], unknown>
 
@@ -73,11 +81,15 @@ function escaped(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;")
 }
 
+/** Every public body, collected so the build-host check can scan all of them. */
+const publicBodies: { name: string; body: string }[] = []
+
 async function anonymousLanding(locale: (typeof APP_LOCALES)[number]): Promise<void> {
   const path = localePrefixedPath(ROUTES.root, locale)
   const m = MESSAGES[locale]
   const res = await get(path)
   const html = await res.text()
+  publicBodies.push({ name: `GET ${path}`, body: html })
   const tag = `[${locale}] GET ${path}`
 
   check(`${tag} anonymous → 200`, res.status === 200, `status=${res.status}`)
@@ -111,6 +123,7 @@ async function anonymousLanding(locale: (typeof APP_LOCALES)[number]): Promise<v
 async function crawlers(): Promise<void> {
   const robots = await get("/robots.txt")
   const text = await robots.text()
+  publicBodies.push({ name: "GET /robots.txt", body: text })
   check("GET /robots.txt → 200 text/plain", robots.status === 200 && (robots.headers.get("content-type") ?? "").startsWith("text/plain"), `status=${robots.status}`)
   check("robots allows the public pages", PUBLIC_ROUTES.every((r) => APP_LOCALES.every((l) => text.includes(`Allow: ${localePrefixedPath(r, l)}\n`))), "Allow lines")
   const missing = ROBOTS_DISALLOWED_ROUTES.flatMap((r) => APP_LOCALES.map((l) => `Disallow: ${localePrefixedPath(r, l)}`)).filter((line) => !text.includes(`${line}\n`))
@@ -119,7 +132,18 @@ async function crawlers(): Promise<void> {
 
   const sitemap = await get("/sitemap.xml")
   const xml = await sitemap.text()
+  publicBodies.push({ name: "GET /sitemap.xml", body: xml })
   check("GET /sitemap.xml lists every locale form of the public pages", sitemap.status === 200 && PUBLIC_ROUTES.every((r) => APP_LOCALES.every((l) => xml.includes(`<loc>${BASE}${localePrefixedPath(r, l)}</loc>`))), `status=${sitemap.status}`)
+}
+
+function buildHostLeak(): void {
+  if (BUILD_APP_URL === null) {
+    console.log("  SKIP  build-host check: E2E_BUILD_APP_URL is not set")
+    return
+  }
+  if (BUILD_APP_URL === BASE) throw new Error("E2E_BUILD_APP_URL equals the runtime APP_URL: the check would prove nothing")
+  const leaking = publicBodies.filter((b) => b.body.includes(BUILD_APP_URL)).map((b) => b.name)
+  check(`no public response carries the build-time host ${BUILD_APP_URL}`, leaking.length === 0, leaking.join(", ") || "none")
 }
 
 async function signedInRedirect(): Promise<void> {
@@ -158,6 +182,8 @@ async function main(): Promise<void> {
   for (const locale of APP_LOCALES) await anonymousLanding(locale)
   section("robots.txt and sitemap.xml")
   await crawlers()
+  section("Build-time host must not leak")
+  buildHostLeak()
   section("Signed in: / goes to the projects list")
   await signedInRedirect()
   printVerdict({ base: BASE })
