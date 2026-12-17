@@ -165,6 +165,7 @@ function run(overrides: Partial<IngestRun> = {}): IngestRun {
     totalDocs: 1,
     terminalEmitted: false,
     canceled: false,
+    cancelledAt: null,
     terminalAbandoned: false,
     terminalPostFailures: 0,
     ...overrides,

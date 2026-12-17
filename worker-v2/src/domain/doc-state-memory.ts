@@ -16,12 +16,17 @@ import type {
 } from "./doc-state.js";
 import { NON_TERMINAL_STATUSES } from "./doc-state.js";
 
+/** The skip reason of a doc stopped by a user cancel (DocStateStore.cancelDocs). */
+const CANCELLED_REASON = "cancelled";
+
 interface Entry extends DocRow {
   folios: Map<number, boolean>; // ordre → ok
 }
 
 export class MemoryDocState implements DocStateStore {
   private readonly docs = new Map<string, Entry>();
+  /** Runs a user cancel reached (the pg twin reads ingest_run.cancelled_at). */
+  private readonly cancelledRuns = new Set<string>();
 
   async upsertDoc(d: {
     docJobId: string;
@@ -69,6 +74,7 @@ export class MemoryDocState implements DocStateStore {
     plan: { lane: Lane; pagesExpected: number; meta: DocMeta },
   ): Promise<void> {
     const e = this.require(docJobId);
+    if (e.skipReason === CANCELLED_REASON) return;
     e.lane = plan.lane;
     e.pagesExpected = plan.pagesExpected;
     e.meta = plan.meta;
@@ -96,9 +102,26 @@ export class MemoryDocState implements DocStateStore {
     extra?: { error?: string; skipReason?: string },
   ): Promise<void> {
     const e = this.require(docJobId);
+    if (e.skipReason === CANCELLED_REASON && status !== "done") return;
     e.status = status;
     if (extra?.error !== undefined) e.error = extra.error;
-    if (extra?.skipReason !== undefined) e.skipReason = extra.skipReason;
+    if (status === "done") e.skipReason = null;
+    else if (extra?.skipReason !== undefined) e.skipReason = extra.skipReason;
+  }
+
+  async cancelDocs(runId: string): Promise<void> {
+    this.cancelledRuns.add(runId);
+    const nonTerminal = new Set<DocStatus>(NON_TERMINAL_STATUSES);
+    for (const e of this.docs.values()) {
+      if (e.runId !== runId || !nonTerminal.has(e.status)) continue;
+      e.status = "skipped";
+      e.skipReason = CANCELLED_REASON;
+    }
+  }
+
+  async isCancelled(docJobId: string): Promise<boolean> {
+    const runId = this.docs.get(docJobId)?.runId;
+    return runId !== null && runId !== undefined && this.cancelledRuns.has(runId);
   }
 
   async claimRoute(

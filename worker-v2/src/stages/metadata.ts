@@ -183,6 +183,10 @@ export class MetadataStage extends PipelineStage<DocRef, never> {
       return { kind: "skip", reason: decision.reason };
     }
 
+    // Resolving can wait on the shared manifest gate: the run may have been
+    // cancelled meanwhile, and the fan-out below is what starts the paid work.
+    if (await ctx.isCancelled()) return { kind: "skip", reason: "cancelled" };
+
     if (decision.lane === "text") {
       // An unknown count is not an empty document: say which one it is rather
       // than defaulting null to 0 and reporting "no pages".

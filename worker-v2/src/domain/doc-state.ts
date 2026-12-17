@@ -119,7 +119,20 @@ export interface DocStateStore {
       runId?: string | null;
     }[],
   ): Promise<void>;
-  /** Record the plan from the metadata stage: lane, expected folio count, meta. */
+  /**
+   * A user cancel reached the run: every non-terminal doc of it becomes
+   * `skipped` with skip reason `cancelled`. Idempotent. Also remembers the run
+   * as cancelled for stores that keep no run table (the memory twin).
+   */
+  cancelDocs(runId: string): Promise<void>;
+  /**
+   * Whether the run the doc belongs to was cancelled by a user — the stage
+   * gate's question (core/stage.ts), asked at every delivery, so it must be one
+   * cheap query. False for a doc without a run (seed-CLI) and for an unknown doc.
+   */
+  isCancelled(docJobId: string): Promise<boolean>;
+  /** Record the plan from the metadata stage: lane, expected folio count, meta.
+   *  Ignored for a doc cancelled by `cancelDocs`. */
   recordPlan(
     docJobId: string,
     plan: { lane: Lane; pagesExpected: number; meta: DocMeta },
@@ -129,7 +142,11 @@ export interface DocStateStore {
    * Monitor can decide completeness + fail-ratio.
    */
   recordFolio(docJobId: string, ordre: number, ok: boolean): Promise<FolioTally>;
-  /** Set a terminal/intermediate status (+ optional error/skipReason). */
+  /**
+   * Set a terminal/intermediate status (+ optional error/skipReason). A doc
+   * cancelled by `cancelDocs` leaves that state only for `done` (the entry does
+   * exist when an in-flight register finished): any other late write is ignored.
+   */
   setStatus(
     docJobId: string,
     status: DocStatus,

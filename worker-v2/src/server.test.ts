@@ -183,6 +183,7 @@ test("POST /ingest/:runId/cancel marks the run canceled; unknown → 404", async
     const res = await fetch(`${base}/ingest/${clusterJobId}/cancel`, { method: "POST" });
     assert.equal(res.status, 200);
     assert.equal((await deps.runStore.get(clusterJobId))?.canceled, true);
+    assert.deepEqual(await res.json(), { runId: clusterJobId, state: "cancelled" });
 
     const missing = await fetch(`${base}/ingest/nope/cancel`, { method: "POST" });
     assert.equal(missing.status, 404);
@@ -216,7 +217,7 @@ test("GET /progress/:runId reports terminalDelivery: pending → emitted; abando
     assert.equal(await progressDelivery(base, "run-abandoned"), "abandoned");
 
     await deps.runStore.create({ ...ingestRunInput("run-user-canceled") });
-    await deps.runStore.markCanceled("run-user-canceled");
+    await deps.runStore.cancel("run-user-canceled");
     assert.equal(await progressDelivery(base, "run-user-canceled"), "pending");
   } finally {
     await close();
@@ -253,7 +254,7 @@ test("POST /ingest/:runId/redeliver: abandoned → 200 and re-opened; anything e
 
     // A user-canceled run is not redeliverable.
     await deps.runStore.create(ingestRunInput("run-canceled"));
-    await deps.runStore.markCanceled("run-canceled");
+    await deps.runStore.cancel("run-canceled");
     assert.equal((await fetch(`${base}/ingest/run-canceled/redeliver`, { method: "POST" })).status, 409);
     assert.equal((await deps.runStore.get("run-canceled"))?.canceled, true);
 

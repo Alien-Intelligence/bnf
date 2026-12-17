@@ -67,7 +67,7 @@ const META: DocMeta = {
 
 function deps(q: MemoryQueue, blob: MemoryBlobStore): StageDeps {
   const { logger } = createMemoryLogger();
-  return { queue: q, blob, log: logger };
+  return { queue: q, blob, isCancelled: async () => false, log: logger };
 }
 
 /** Seed a doc-state row to the post-Monitor "ready" state (the state these

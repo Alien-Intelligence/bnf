@@ -67,6 +67,9 @@ export class OcrSubmitStage extends PipelineStage<DocReady, OcrBatchRef> {
       if (folios.length === 0) {
         return failDoc(this.docState, doc.docJobId, "ocr_submit_no_images");
       }
+      // The paid call: not for a cancelled run. The batch handle of an earlier
+      // run is kept and reused as ever (the work is already bought).
+      if (await ctx.isCancelled()) return { kind: "skip", reason: "cancelled" };
       const { batchId } = await this.ocr.submitBatch({ ark: doc.ark, folios });
       handle = { batchId, folios: folios.map((f) => f.ordre) };
       await this.blob.putJson(keys.ocrBatch(doc.ark), handle);

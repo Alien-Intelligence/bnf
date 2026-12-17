@@ -1,0 +1,118 @@
+/**
+ * The schema is re-applied at EVERY worker boot (PgDocState.migrate), so a new
+ * release must apply cleanly on a database that already holds rows written by
+ * the previous one, twice in a row, and leave those rows as they were: only the
+ * new nullable columns appear, all NULL. The old schema is the committed copy of
+ * the release before WP08 (testdata/schema-2844380.sql).
+ *
+ * Runs in a database of its own (created and dropped here), because the old
+ * schema must be applied to an empty one. `npm run test:pg` / RUN.md.
+ */
+import { after, describe, test } from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Pool } from "pg";
+
+import { pgPoolConfig } from "../config.js";
+import { PgDocState } from "./doc-state-pg.js";
+
+const PG_URL = process.env.WORKER_TEST_DATABASE_URL;
+if (process.env.WORKER_TEST_REQUIRE_PG === "1" && !PG_URL) {
+  throw new Error("npm run test:pg needs WORKER_TEST_DATABASE_URL (RUN.md)");
+}
+
+/** Columns the new schema adds, per table: they must exist afterwards, NULL on old rows. */
+const NEW_COLUMNS: Record<string, string[]> = {
+  ingest_run: ["cancelled_at"],
+  document_ingest_job_v2: [],
+};
+const KEYS: Record<string, string> = { ingest_run: "run_id", document_ingest_job_v2: "doc_job_id" };
+
+const here = dirname(fileURLToPath(import.meta.url));
+const admin = PG_URL ? new Pool(pgPoolConfig(PG_URL)) : null;
+const dbName = `zz_schema_${randomBytes(4).toString("hex")}`;
+let scratch: Pool | null = null;
+
+function urlFor(base: string, db: string): string {
+  const u = new URL(base);
+  u.pathname = `/${db}`;
+  return u.toString();
+}
+
+async function snapshot(db: Pool, table: string): Promise<Map<string, Record<string, unknown>>> {
+  const { rows } = await db.query(`SELECT * FROM sandbox_ingest_v2.${table}`);
+  return new Map(rows.map((r) => [String(r[KEYS[table] as string]), r as Record<string, unknown>]));
+}
+
+after(async () => {
+  await scratch?.end();
+  if (admin) {
+    await admin.query(`DROP DATABASE IF EXISTS ${dbName}`);
+    await admin.end();
+  }
+});
+
+describe("schema.sql re-applied over rows written by 2844380", { skip: admin ? undefined : "WORKER_TEST_DATABASE_URL is not set — the Postgres schema is not exercised" }, () => {
+  test("applied twice: old rows unchanged, new columns NULL", async () => {
+    assert.ok(admin && PG_URL);
+    await admin.query(`CREATE DATABASE ${dbName}`);
+    scratch = new Pool(pgPoolConfig(urlFor(PG_URL, dbName)));
+    await scratch.query(await readFile(join(here, "testdata", "schema-2844380.sql"), "utf8"));
+
+    const run = (id: string, extra: string): string =>
+      `INSERT INTO sandbox_ingest_v2.ingest_run
+         (run_id, app_job_id, project_id, callback_url, callback_secret, target_version_id, total_docs${extra.split("|")[0]})
+       VALUES ('${id}', 'job-${id}', 'p1', 'http://x/cb', 's', 'v2', 3${extra.split("|")[1] ?? ""})`;
+    await scratch.query(run("r-plain", ""));
+    await scratch.query(run("r-user-canceled", ", canceled|, true"));
+    await scratch.query(run("r-failures", ", terminal_post_failures|, 4"));
+    await scratch.query(run("r-given-up", ", canceled, terminal_abandoned, terminal_post_failures|, true, true, 121"));
+    await scratch.query(run("r-emitted", ", terminal_emitted|, true"));
+    await scratch.query(
+      `INSERT INTO sandbox_ingest_v2.document_ingest_job_v2 (doc_job_id, run_id, project_id, ark, lane, status, pages_expected, meta, error, skip_reason, requeues, pages_dropped, drop_reason)
+       VALUES ('d-queued', 'r-plain', 'p1', 'ark:/12148/a', NULL, 'queued', NULL, NULL, NULL, NULL, 0, 0, NULL),
+              ('d-done', 'r-user-canceled', 'p1', 'ark:/12148/b', 'vision', 'done', 2, '{"title":"t"}', NULL, NULL, 1, 1, 'pages vides'),
+              ('d-skipped', 'r-failures', 'p1', 'ark:/12148/c', 'text', 'skipped', NULL, NULL, NULL, 'no_pages', 0, 0, NULL),
+              ('d-failed', 'r-given-up', 'p1', 'ark:/12148/d', 'mistral', 'failed', 3, NULL, 'boom', NULL, 2, 0, NULL),
+              ('d-seedcli', NULL, 'p1', 'ark:/12148/e', NULL, 'queued', NULL, NULL, NULL, NULL, 0, 0, NULL)`,
+    );
+    await scratch.query(
+      `INSERT INTO sandbox_ingest_v2.document_folio_v2 (doc_job_id, ordre, ok) VALUES ('d-done', 1, true), ('d-done', 2, false)`,
+    );
+
+    const before = {
+      ingest_run: await snapshot(scratch, "ingest_run"),
+      document_ingest_job_v2: await snapshot(scratch, "document_ingest_job_v2"),
+    };
+    const folios = (await scratch.query(`SELECT * FROM sandbox_ingest_v2.document_folio_v2 ORDER BY ordre`)).rows;
+    assert.equal(before.ingest_run.size, 5);
+    assert.equal(before.document_ingest_job_v2.size, 5);
+
+    await new PgDocState(scratch).migrate();
+    await new PgDocState(scratch).migrate();
+
+    for (const table of Object.keys(KEYS)) {
+      const now = await snapshot(scratch, table);
+      assert.equal(now.size, before[table as keyof typeof before].size, `${table}: no row added or lost`);
+      for (const [id, oldRow] of before[table as keyof typeof before]) {
+        const newRow = now.get(id);
+        assert.ok(newRow, `${table} ${id} still exists`);
+        for (const [col, value] of Object.entries(oldRow)) {
+          if (col === "updated_at") continue;
+          assert.deepEqual(newRow[col], value, `${table} ${id}.${col} is unchanged`);
+        }
+        for (const col of NEW_COLUMNS[table] as string[]) {
+          assert.ok(col in newRow, `${table}.${col} was added`);
+          assert.equal(newRow[col], null, `${table} ${id}.${col} is NULL on an old row`);
+        }
+      }
+    }
+    assert.deepEqual(
+      (await scratch.query(`SELECT * FROM sandbox_ingest_v2.document_folio_v2 ORDER BY ordre`)).rows,
+      folios,
+    );
+  });
+});

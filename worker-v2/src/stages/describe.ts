@@ -77,9 +77,18 @@ export class DescribeStage extends PipelineStage<DocReady, PreparedDoc> {
     // Describe folios CONCURRENTLY, bounded by the shared callGate (so a 30-folio
     // doc fans out instead of crawling 1-at-a-time, without exceeding the vision
     // provider's safe concurrency). A failed folio is dropped (null), not fatal.
+    let cancelled = false;
     const results = await Promise.all(
       doc.folios.map((ordre) =>
         this.callGate.run(async (): Promise<PreparedPage | null> => {
+          // Each call is paid: stop at the delivery ceiling and for a cancelled
+          // run. A throw here (ceiling, or the check itself failing) ends the
+          // delivery; it is not a folio failure.
+          ctx.signal.throwIfAborted();
+          if (cancelled || (await ctx.isCancelled())) {
+            cancelled = true;
+            return null;
+          }
           const image = await this.blob.getBytes(keys.image(doc.ark, ordre));
           if (!image) return null;
           try {
@@ -96,6 +105,9 @@ export class DescribeStage extends PipelineStage<DocReady, PreparedDoc> {
         }),
       ),
     );
+    // A cancelled run leaves no trace: keys.pages(ark) is shared by every project
+    // and is a permanent resume point, partial pages there would be served for ever.
+    if (cancelled) return { kind: "skip", reason: "cancelled" };
     // Folios may finish out of order; restore folio order for citation accuracy.
     const pages: PreparedPage[] = results
       .filter((p): p is PreparedPage => p !== null)

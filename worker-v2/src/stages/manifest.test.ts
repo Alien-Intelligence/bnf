@@ -68,7 +68,7 @@ async function setup(args: {
   await q.work<FetchItem>(Q.fetchImage, async (m) => { fetched.push(m.payload); }, { concurrency: 1 });
 
   const stage = new ManifestStage(
-    { queue: q, blob, log: logger, onOutcome: (e) => events.push({ kind: e.kind }) },
+    { queue: q, blob, isCancelled: async () => false, log: logger, onOutcome: (e) => events.push({ kind: e.kind }) },
     bnf,
     ds,
     undefined, // no rate gate in unit tests

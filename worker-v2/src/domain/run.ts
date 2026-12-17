@@ -44,6 +44,8 @@ export function terminalDeliveryOf(run: IngestRun): TerminalDelivery {
 export interface IngestRun extends IngestRunInput {
   terminalEmitted: boolean;
   canceled: boolean;
+  /** When a user cancel stopped the run; null if none did (see RunStore.cancel). */
+  cancelledAt: Date | null;
   /**
    * The emitter gave up delivering the terminal callback (past
    * `maxCallbackFailures`). Set together with `canceled`, but a distinct fact:
@@ -61,6 +63,9 @@ export interface IngestRun extends IngestRunInput {
    */
   terminalPostFailures: number;
 }
+
+/** The answer of RunStore.cancel. */
+export type CancelOutcome = "cancelled" | "finished" | "unknown";
 
 export interface RunStore {
   /** Create the run row (idempotent on runId — a redelivered submit is a no-op). */
@@ -93,12 +98,14 @@ export interface RunStore {
   /** Release the latch so a later completion check can retry (terminal POST failed). */
   resetTerminalEmitted(runId: string): Promise<void>;
   /**
-   * Mark the run canceled — suppresses the terminal callback. A user cancel
-   * also zeroes terminal_post_failures in the same statement: the counter then
-   * only ever stays above 0 on a canceled run through the give-up, which is
-   * what the schema's abandoned backfill relies on.
+   * A user cancel, ONE conditional statement. `cancelled`: the run is now (or
+   * already was) cancelled — `cancelledAt` keeps the first time, `canceled`
+   * suppresses the terminal callback, and the failure counter is zeroed (it only
+   * ever stays above 0 on a canceled run through the give-up, which the schema's
+   * abandoned backfill relies on). `finished`: the result was already emitted or
+   * abandoned — the run is left untouched. `unknown`: no such run.
    */
-  markCanceled(runId: string): Promise<void>;
+  cancel(runId: string): Promise<CancelOutcome>;
   /**
    * The emitter's give-up: mark the run canceled (suppressing further emit
    * attempts) AND record that it was abandoned, not user-canceled, so the app

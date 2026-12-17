@@ -96,6 +96,7 @@ export class EmbedStage extends PipelineStage<PreparedDoc, EmbeddedDoc> {
       ctx.log.info("embed_cache_miss_content_changed", { ark: doc.ark, pages: doc.pages.length });
     }
 
+    if (await ctx.isCancelled()) return { kind: "skip", reason: "cancelled" };
     const vectors = await this.embedder.embed(doc.pages.map((p) => p.text));
     if (vectors.length !== doc.pages.length) {
       // A vector/page count mismatch would misalign citations — fail loudly.

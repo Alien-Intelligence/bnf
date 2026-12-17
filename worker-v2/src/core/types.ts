@@ -186,6 +186,14 @@ export interface StageContext {
    * long step of process() honours it.
    */
   readonly signal: AbortSignal;
+  /**
+   * Whether the run this item belongs to was cancelled. Call it immediately
+   * before a paid or irreversible call (the stage base already checks at the
+   * start of every delivery and after the rate gate). Always false for an
+   * item that carries no `docJobId`. Throws if the check itself fails: the
+   * delivery is then retried and the call is not made.
+   */
+  isCancelled(): Promise<boolean>;
 }
 
 /** A rate gate (token bucket). The framework's only pacing primitive. */

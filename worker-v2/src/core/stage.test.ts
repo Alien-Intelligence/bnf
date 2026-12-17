@@ -160,7 +160,7 @@ function deps(): { deps: StageDeps; blob: MemoryBlobStore; lines: Array<Record<s
   const { logger, lines } = createMemoryLogger();
   const blob = new MemoryBlobStore();
   const queue = new MemoryQueue();
-  return { deps: { queue, blob, log: logger }, blob, lines };
+  return { deps: { queue, blob, isCancelled: async () => false, log: logger }, blob, lines };
 }
 
 /**
@@ -430,7 +430,7 @@ test("queueRetryDelayMs is passed through to queue.work() as retryDelayMs (F6 pa
   const queue = new SpyQueue();
 
   const stage = new TestStage({
-    deps: { queue, blob, log: logger },
+    deps: { queue, blob, isCancelled: async () => false, log: logger },
     queueRetryDelayMs: 30_000,
   });
   await stage.start();
@@ -448,7 +448,7 @@ test("queueRetryDelayMs unset → queue.work() gets no retryDelayMs override (tr
   const blob = new MemoryBlobStore();
   const queue = new SpyQueue();
 
-  const stage = new TestStage({ deps: { queue, blob, log: logger } });
+  const stage = new TestStage({ deps: { queue, blob, isCancelled: async () => false, log: logger } });
   await stage.start();
 
   assert.equal(queue.workCalls.length, 1);
@@ -465,7 +465,7 @@ test("expireInSeconds always rides through to queue.work() — declared, never i
 
   // A stage that declares its own ceiling.
   const spy = new SpyQueue();
-  const stage = new TestStage({ deps: { queue: spy, blob, log: logger }, expireInSeconds: 120 });
+  const stage = new TestStage({ deps: { queue: spy, blob, isCancelled: async () => false, log: logger }, expireInSeconds: 120 });
   await stage.start();
   assert.equal(spy.workCalls[0]?.opts.expireInSeconds, 120, "the stage's own ceiling rode through");
 
@@ -473,7 +473,7 @@ test("expireInSeconds always rides through to queue.work() — declared, never i
   // undefined is what let pg-boss apply its silent 15-minute default and expire the
   // delivery that wedged prod run efe5d747.
   const spy2 = new SpyQueue();
-  const plain = new TestStage({ deps: { queue: spy2, blob, log: logger } });
+  const plain = new TestStage({ deps: { queue: spy2, blob, isCancelled: async () => false, log: logger } });
   await plain.start();
   assert.equal(
     spy2.workCalls[0]?.opts.expireInSeconds,
@@ -493,7 +493,7 @@ test("F11: a throw from the artifact-cache read on the final attempt still fires
   };
 
   const stage = new TestStage({
-    deps: { queue, blob, log: logger },
+    deps: { queue, blob, isCancelled: async () => false, log: logger },
     retryAttempts: 2,
     artifactKey: () => "cache-key",
   });
@@ -519,7 +519,7 @@ test("F11: a throw from the outcome PERSIST on the final attempt fires onExhaust
   };
 
   const stage = new TestStage({
-    deps: { queue, blob, log: logger },
+    deps: { queue, blob, isCancelled: async () => false, log: logger },
     retryAttempts: 1, // one delivery == the final attempt
     artifactKey: () => "cache-key",
     outcome: { kind: "done" }, // success → the base tries to persist it
@@ -564,7 +564,7 @@ class HangingStage extends PipelineStage<Item, Item> {
 test("a delivery past expireInSeconds is aborted: process() sees the signal and the message fails", async () => {
   const queue = new MemoryQueue();
   const { logger } = createMemoryLogger();
-  const stage = new HangingStage({ queue, blob: new MemoryBlobStore(), log: logger });
+  const stage = new HangingStage({ queue, blob: new MemoryBlobStore(), isCancelled: async () => false, log: logger });
   await stage.start();
   await queue.send(IN_Q, { ark: "a" });
   await queue.idle();
@@ -591,7 +591,7 @@ test("a stopped rate gate hands the delivery back: re-queued, no attempt counted
   const { logger, lines } = createMemoryLogger();
   const gate = new RateLimiter({ ratePerMin: 60 });
   gate.stop();
-  const stage = new TestStage({ deps: { queue, blob: new MemoryBlobStore(), log: logger }, rate: gate, retryAttempts: 1 });
+  const stage = new TestStage({ deps: { queue, blob: new MemoryBlobStore(), isCancelled: async () => false, log: logger }, rate: gate, retryAttempts: 1 });
   await stage.start();
   await queue.send(IN_Q, { ark: "a" });
   queue.armed = true;
@@ -601,4 +601,78 @@ test("a stopped rate gate hands the delivery back: re-queued, no attempt counted
   assert.equal(stage.processed.length, 0, "no work ran ungated");
   assert.equal(stage.exhausted.length, 0, "never exhausted, never a doc failure");
   assert.equal((await queue.counts(IN_Q)).failed, 0, "the delivery is not failed (no attempt spent)");
+});
+
+test("a run cancelled while the delivery waits on the rate gate → process never runs, nothing emitted", async () => {
+  const d = deps();
+  const queue = d.deps.queue as MemoryQueue;
+  let cancelled = false;
+  const gate: RateGate = {
+    ratePerMin: 60,
+    async acquire(): Promise<void> {
+      cancelled = true; // the cancel lands while the token is awaited
+    },
+  };
+  const collected = collectFrom(queue, OUT_Q);
+  const stage = new TestStage({
+    deps: { ...d.deps, isCancelled: async () => cancelled },
+    outputQueue: OUT_Q,
+    rate: gate,
+    outcome: (p) => ({ kind: "emit", items: [p] }),
+  });
+  await stage.start();
+  await queue.send(IN_Q, { ark: "ark:/1", docJobId: "doc-1" });
+  await queue.idle();
+
+  assert.equal(stage.processed.length, 0, "process() not called for a cancelled run");
+  assert.deepEqual(collected, []);
+  assert.equal((await queue.counts(IN_Q)).failed, 0, "the message completes, it is not a failure");
+});
+
+test("a cancelled run's message is dropped before the cache read and the rate token", async () => {
+  const d = deps();
+  const queue = d.deps.queue as MemoryQueue;
+  const rate = new CountingRate();
+  const reads: string[] = [];
+  const blob = d.blob;
+  const original = blob.getJson.bind(blob);
+  blob.getJson = (async (key: string) => {
+    reads.push(key);
+    return original(key);
+  }) as typeof blob.getJson;
+  const stage = new TestStage({
+    deps: { ...d.deps, isCancelled: async () => true },
+    rate,
+    artifactKey: (p) => `k/${p.ark}`,
+  });
+  await stage.start();
+  await queue.send(IN_Q, { ark: "ark:/1", docJobId: "doc-1" });
+  await queue.idle();
+
+  assert.equal(stage.processed.length, 0);
+  assert.equal(rate.acquired, 0, "no rate token spent");
+  assert.deepEqual(reads, [], "no S3 read");
+});
+
+test("a cancel check that throws → no process() and the delivery is retried", async () => {
+  const d = deps();
+  const queue = d.deps.queue as MemoryQueue;
+  let asked = 0;
+  const stage = new TestStage({
+    deps: {
+      ...d.deps,
+      isCancelled: async () => {
+        asked += 1;
+        if (asked === 1) throw new Error("database unavailable");
+        return false;
+      },
+    },
+    retryAttempts: 3,
+  });
+  await stage.start();
+  await queue.send(IN_Q, { ark: "ark:/1", docJobId: "doc-1" });
+  await queue.idle();
+
+  assert.ok(asked >= 2, "the check was asked again on the redelivery");
+  assert.equal(stage.processed.length, 1, "processed once, on the retry, never while the check was failing");
 });

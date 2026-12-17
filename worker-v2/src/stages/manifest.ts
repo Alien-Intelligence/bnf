@@ -113,6 +113,7 @@ export class ManifestStage extends PipelineStage<ManifestReq, never> {
       return { kind: "fail", reason: "manifest_no_canvases", terminal: true };
     }
 
+    if (await ctx.isCancelled()) return { kind: "skip", reason: "cancelled" };
     await this.docState.recordPlan(req.docJobId, {
       lane: req.lane,
       pagesExpected: canvases.length,

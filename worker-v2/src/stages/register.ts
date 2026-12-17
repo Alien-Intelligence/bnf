@@ -121,6 +121,7 @@ export class RegisterStage extends PipelineStage<EmbeddedDoc, never> {
       return failDoc(this.docState, doc.docJobId, "register_missing_artifacts");
     }
 
+    if (await ctx.isCancelled()) return { kind: "skip", reason: "cancelled" };
     try {
       const { entryId } = await this.cluster.upsert({
         datasetId,

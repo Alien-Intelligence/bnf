@@ -10,7 +10,7 @@
  */
 import type { Pool } from "pg";
 
-import type { IngestRun, IngestRunInput, RunStore } from "./run.js";
+import type { CancelOutcome, IngestRun, IngestRunInput, RunStore } from "./run.js";
 
 const SCHEMA = "sandbox_ingest_v2";
 const RUNS = `${SCHEMA}.ingest_run`;
@@ -28,6 +28,7 @@ interface RunRow {
   canceled: boolean;
   terminal_abandoned: boolean;
   terminal_post_failures: number;
+  cancelled_at: Date | null;
 }
 
 function toRun(r: RunRow): IngestRun {
@@ -41,6 +42,7 @@ function toRun(r: RunRow): IngestRun {
     totalDocs: r.total_docs,
     terminalEmitted: r.terminal_emitted,
     canceled: r.canceled,
+    cancelledAt: r.cancelled_at,
     terminalAbandoned: r.terminal_abandoned,
     terminalPostFailures: r.terminal_post_failures,
   };
@@ -112,13 +114,17 @@ export class PgRunStore implements RunStore {
     );
   }
 
-  async markCanceled(runId: string): Promise<void> {
-    await this.pool.query(
+  async cancel(runId: string): Promise<CancelOutcome> {
+    const { rowCount } = await this.pool.query(
       `UPDATE ${RUNS}
-         SET canceled = true, terminal_post_failures = 0, updated_at = now()
-       WHERE run_id = $1`,
+         SET cancelled_at = COALESCE(cancelled_at, now()), canceled = true,
+             terminal_post_failures = 0, updated_at = now()
+       WHERE run_id = $1
+         AND (cancelled_at IS NOT NULL OR (NOT terminal_emitted AND NOT terminal_abandoned))`,
       [runId],
     );
+    if ((rowCount ?? 0) > 0) return "cancelled";
+    return (await this.get(runId)) === null ? "unknown" : "finished";
   }
 
   async markTerminalAbandoned(runId: string): Promise<void> {

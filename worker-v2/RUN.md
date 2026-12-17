@@ -109,6 +109,22 @@ SELECT ark FROM "Document" WHERE "ocrAvailable" = false
    channels, the observability counters + ETA are correct, retries recover, and
    failures are isolated (no doc holds a slot hostage — the V1 killer).
 
+## Cancelling a run
+
+`POST /ingest/:id/cancel` (`:id` is the run id, else the app job id; body ignored):
+
+| Answer | Meaning |
+|---|---|
+| `200 { runId, state: "cancelled" }` | `ingest_run.cancelled_at` is committed (now, or earlier: idempotent) and the run's docs are `skipped` / `cancelled` |
+| `200 { runId, state: "finished", terminalDelivery }` | the result was already emitted or abandoned; nothing changed |
+| `404 { state: "unknown", error }` | no such run |
+| `5xx` | not confirmed: ask again |
+
+"Cancelled" means no delivery that has not already passed its last check starts a paid call.
+It does not mean the run is quiet: calls already sent finish and are paid (at most the
+describe calls in flight, the embed calls in flight, one Mistral batch submit per submit slot).
+The Mistral batch handle of a cancelled doc is kept (the work is bought, a later run reuses it).
+
 ## Security posture
 
 The worker's HTTP ingress (`POST /ingest`, `POST /ingest/:id/cancel`,

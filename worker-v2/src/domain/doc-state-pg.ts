@@ -32,6 +32,9 @@ import { NON_TERMINAL_STATUSES } from "./doc-state.js";
 const SCHEMA = "sandbox_ingest_v2";
 const JOBS = `${SCHEMA}.document_ingest_job_v2`;
 const FOLIOS = `${SCHEMA}.document_folio_v2`;
+const RUNS = `${SCHEMA}.ingest_run`;
+/** The skip reason of a doc stopped by a user cancel (DocStateStore.cancelDocs). */
+const CANCELLED_REASON = "cancelled";
 const PRE_ROUTED = ["queued", "planned", "fetching"];
 
 /** The columns of a doc row, plus the derived folio tallies (the DocRow shape). */
@@ -132,7 +135,7 @@ export class PgDocState implements DocStateStore {
     await this.pool.query(
       `UPDATE ${JOBS}
          SET lane = $2, pages_expected = $3, meta = $4, status = 'planned', updated_at = now()
-       WHERE doc_job_id = $1`,
+       WHERE doc_job_id = $1 AND skip_reason IS DISTINCT FROM '${CANCELLED_REASON}'`,
       [docJobId, plan.lane, plan.pagesExpected, JSON.stringify(plan.meta)],
     );
   }
@@ -175,11 +178,31 @@ export class PgDocState implements DocStateStore {
       `UPDATE ${JOBS}
          SET status = $2,
              error = COALESCE($3, error),
-             skip_reason = COALESCE($4, skip_reason),
+             skip_reason = CASE WHEN $2 = 'done' THEN NULL ELSE COALESCE($4, skip_reason) END,
              updated_at = now()
-       WHERE doc_job_id = $1`,
+       WHERE doc_job_id = $1
+         AND (skip_reason IS DISTINCT FROM '${CANCELLED_REASON}' OR $2 = 'done')`,
       [docJobId, status, extra?.error ?? null, extra?.skipReason ?? null],
     );
+  }
+
+  async cancelDocs(runId: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE ${JOBS}
+         SET status = 'skipped', skip_reason = '${CANCELLED_REASON}', updated_at = now()
+       WHERE run_id = $1 AND status = ANY($2)`,
+      [runId, NON_TERMINAL_STATUSES as DocStatus[]],
+    );
+  }
+
+  async isCancelled(docJobId: string): Promise<boolean> {
+    const { rows } = await this.pool.query(
+      `SELECT 1
+         FROM ${JOBS} j JOIN ${RUNS} r ON r.run_id = j.run_id
+        WHERE j.doc_job_id = $1 AND r.cancelled_at IS NOT NULL`,
+      [docJobId],
+    );
+    return rows.length > 0;
   }
 
   async claimRoute(

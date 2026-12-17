@@ -3,7 +3,7 @@
  * latch trivially atomic. Same contract as PgRunStore so the ingress, the
  * completion monitor, and the emitter are impl-agnostic.
  */
-import type { IngestRun, IngestRunInput, RunStore } from "./run.js";
+import type { CancelOutcome, IngestRun, IngestRunInput, RunStore } from "./run.js";
 
 export class MemoryRunStore implements RunStore {
   private readonly runs = new Map<string, IngestRun>();
@@ -14,6 +14,7 @@ export class MemoryRunStore implements RunStore {
       ...input,
       terminalEmitted: false,
       canceled: false,
+      cancelledAt: null,
       terminalAbandoned: false,
       terminalPostFailures: 0,
     });
@@ -52,11 +53,14 @@ export class MemoryRunStore implements RunStore {
     if (r) r.terminalEmitted = false;
   }
 
-  async markCanceled(runId: string): Promise<void> {
+  async cancel(runId: string): Promise<CancelOutcome> {
     const r = this.runs.get(runId);
-    if (!r) return;
+    if (!r) return "unknown";
+    if (r.cancelledAt === null && (r.terminalEmitted || r.terminalAbandoned)) return "finished";
+    r.cancelledAt ??= new Date();
     r.canceled = true;
     r.terminalPostFailures = 0;
+    return "cancelled";
   }
 
   async markTerminalAbandoned(runId: string): Promise<void> {

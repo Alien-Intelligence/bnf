@@ -173,6 +173,21 @@ signal and stop within ~30s 🔶. Partial writes are tolerated:
 - The next successful job reconciles: chunks for ARKs still in the corpus
   remain; the index is left consistent.
 
+### What the worker does on a cancel
+
+`POST /ingest/:id/cancel` on the worker (`:id` = run id, else app job id) answers
+`200 { runId, state: "cancelled" }` (also when already cancelled),
+`200 { runId, state: "finished", terminalDelivery }` (the result was already
+emitted or abandoned: the run is untouched) or `404 { state: "unknown" }`.
+"Cancelled" means `ingest_run.cancelled_at` is committed: every stage checks it
+(through the doc row) at the start of a delivery, after its rate-gate wait and
+immediately before each paid or irreversible call, and drops the doc with skip
+reason `cancelled`. Calls already sent to a provider finish and are paid. A
+doc that was being described leaves no `pages` artifact (that key is shared by
+every project). A cancelled doc leaves `skipped` only for `done`. Rule: a new
+stage that makes a paid or irreversible call calls `ctx.isCancelled()` right
+before it.
+
 ## Progress reporting
 
 The UI consumes progress in one of two ways:
