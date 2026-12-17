@@ -65,8 +65,12 @@ const MAX_IDENTIFIER_LENGTH = 63;
  */
 const FETCH_ORDER_INDEX_BUILD_TIMEOUT_MS = 15 * 60_000;
 
-/** The session advisory lock a worker holds while it creates a queue and its index. */
-const QUEUE_SETUP_LOCK_KEY = `${PGBOSS_SCHEMA}.queue_setup`;
+/**
+ * The session advisory lock a worker holds while it creates a queue and its index.
+ * Whoever deletes a queue takes it too (through lockQueueSetup): delete_queue and
+ * create_queue deadlock on the `queue` and `job` tables otherwise.
+ */
+export const QUEUE_SETUP_LOCK_KEY = `${PGBOSS_SCHEMA}.queue_setup`;
 const QUEUE_SETUP_LOCK_POLL_MS = 250;
 
 /**
@@ -139,7 +143,7 @@ async function indexState(client: Client, index: string): Promise<"absent" | "in
  * worker that has the lock waits for every older snapshot to end, so the two
  * would deadlock. Bounded by one index build's own ceiling.
  */
-async function lockQueueSetup(client: Client, deadline: number, waitMs: number): Promise<void> {
+export async function lockQueueSetup(client: Client, deadline: number, waitMs: number): Promise<void> {
   for (;;) {
     const { rows } = await client.query<{ locked: boolean }>("SELECT pg_try_advisory_lock(hashtext($1)) AS locked", [
       QUEUE_SETUP_LOCK_KEY,
