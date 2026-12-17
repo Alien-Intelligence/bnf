@@ -7,7 +7,7 @@ Digitised newspapers call for a different approach: one title covers decades of 
 - A **periodical title** (the collection) is a single record for the whole life of the newspaper. Its identifier starts with `cb`.
 - An **issue** is a dated number with its digitised text. Its identifier starts with `bpt6k`.
 
-An ordinary Gallica search groups the issues of a title into a single collection record. If you added those results to the corpus, you would be adding titles, not the issues that contain your words. The buffer tells the two apart: "Numéro de périodique" (periodical issue) and "Titre de périodique (collection)".
+An ordinary Gallica search groups the issues of a title into a single collection record. If you added those results to the corpus, you would be adding titles, not the issues that contain your words. The buffer tells the two apart: "Periodical issue" and "Periodical title (collection)".
 
 ## Two ways to get issues
 
@@ -19,8 +19,8 @@ An ordinary Gallica search groups the issues of a title into a single collection
 1. Identify the title (or titles) you care about: search for the **title**, not the subject, in Gallica or in the catalogue.
 2. Narrow by title and date rather than lengthening the keywords.
 3. Drop the issues into the buffer and **characterise them**: how many, which years, which titles. Discard what does not fit.
-4. **Estimate the volume before adding.** One year of a daily is hundreds of issues of several pages each, and every indexed page counts toward your [page quota](/docs/quotas-and-plans). It is better to tighten the period or the title than to ingest a whole collection "just in case".
-5. Add to the corpus, then [ingest](/docs/three-steps). Then write your [sourced syntheses](/docs/synthese-sourcee).
+4. **Estimate the volume before adding.** One year of a daily is hundreds of issues of several pages each. It is better to tighten the period or the title than to ingest a whole collection "just in case".
+5. Use "Add to corpus", then [ingest](/docs/three-steps). Then write your [sourced syntheses](/docs/synthese-sourcee).
 
 ## Points of caution
 

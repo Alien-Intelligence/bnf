@@ -1230,7 +1230,10 @@
     "subtitle": "Comment constituer un corpus de la BnF, l'ingérer, puis l'interroger avec des sources citées.",
     "nav": {
       "label": "Pages de documentation",
-      "signIn": "Se connecter"
+      "signIn": "Se connecter",
+      "previous": "Page précédente",
+      "next": "Page suivante",
+      "pager": "Navigation entre les pages"
     },
     "pages": {
       "getting-started": {
@@ -1253,13 +1256,9 @@
         "title": "Travailler sur la presse",
         "summary": "Constituer un corpus de numéros de périodiques, et non de titres."
       },
-      "quotas-and-plans": {
-        "title": "Quotas et formules",
-        "summary": "Essai, pilote, payante : ce qui est compté et ce qui se passe au plafond."
-      },
       "sharing": {
         "title": "Partager un projet",
-        "summary": "Donner accès à une personne, un groupe ou une organisation."
+        "summary": "Donner accès à un groupe, en lecture seule ou en édition."
       }
     }
   },

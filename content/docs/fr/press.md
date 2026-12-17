@@ -19,7 +19,7 @@ Une recherche Gallica ordinaire regroupe les numéros d'un même titre en une se
 1. Identifiez le titre (ou les titres) qui vous intéressent : cherchez le **titre**, pas le sujet, dans la source Gallica ou dans le catalogue.
 2. Bornez par titre et par date plutôt que d'allonger les mots-clés.
 3. Déposez les numéros dans le tampon et **caractérisez-les** : combien, quelles années, quels titres. Écartez ce qui ne correspond pas.
-4. **Estimez le volume avant d'ajouter.** Une année d'un quotidien, ce sont des centaines de numéros de plusieurs pages chacun, et chaque page indexée compte dans votre [quota de pages](/docs/quotas-and-plans). Mieux vaut resserrer la période ou le titre que d'ingérer une collection entière « au cas où ».
+4. **Estimez le volume avant d'ajouter.** Une année d'un quotidien, ce sont des centaines de numéros de plusieurs pages chacun. Mieux vaut resserrer la période ou le titre que d'ingérer une collection entière « au cas où ».
 5. Ajoutez au corpus, puis [ingérez](/docs/three-steps). Rédigez ensuite vos [synthèses sourcées](/docs/synthese-sourcee).
 
 ## Points de vigilance

@@ -7,7 +7,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { readdirSync } from "node:fs"
 import path from "node:path"
-import { isValidElement, type ReactNode } from "react"
+import { isValidElement, type ReactElement, type ReactNode } from "react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 import rehypeSanitize from "rehype-sanitize"
@@ -25,14 +25,33 @@ const INTERNAL_DOC_LINK = /\]\((\/docs\/[^)#\s]*)\)/g
 // react-dom/server refuses to load under the react-server condition this suite
 // runs with, so the page is parsed through the same react-markdown pipeline as
 // the route and the element tree is inspected. `next build` renders them for real.
-function headingLevels(node: ReactNode, found: Set<string> = new Set()): Set<string> {
+function parsePage(source: string): ReactNode {
+  return ReactMarkdown({
+    children: source,
+    remarkPlugins: [remarkGfm],
+    rehypePlugins: [rehypeSanitize],
+  })
+}
+
+type ElementProps = { children?: ReactNode; [prop: string]: unknown }
+
+/** Every element of a parsed tree, depth first. */
+function elementsOf(node: ReactNode, found: ReactElement<ElementProps>[] = []): ReactElement<ElementProps>[] {
   if (Array.isArray(node)) {
-    for (const child of node) headingLevels(child, found)
-  } else if (isValidElement<{ children?: ReactNode }>(node)) {
-    if (typeof node.type === "string" && /^h[1-6]$/.test(node.type)) found.add(node.type)
-    headingLevels(node.props.children, found)
+    for (const child of node) elementsOf(child, found)
+  } else if (isValidElement<ElementProps>(node)) {
+    found.push(node)
+    elementsOf(node.props.children, found)
   }
   return found
+}
+
+function headingLevels(node: ReactNode): Set<string> {
+  const levels = new Set<string>()
+  for (const el of elementsOf(node)) {
+    if (typeof el.type === "string" && /^h[1-6]$/.test(el.type)) levels.add(el.type)
+  }
+  return levels
 }
 
 test("the slug constant has no duplicate and only safe file names", () => {
@@ -49,6 +68,35 @@ test("only listed slugs and routing locales ever reach a file path", () => {
   assert.equal(isAppLocale("fr"), true)
   assert.equal(isAppLocale("de"), false)
   assert.equal(isAppLocale("../fr"), false)
+})
+
+test("hostile markdown is neutralised by the same pipeline: no script, no handler, no javascript: link", () => {
+  const hostile = [
+    "# Title",
+    "<script>alert(1)</script>",
+    "<img src=x onerror=alert(1)>",
+    '<a href="javascript:alert(1)" onclick="alert(2)">raw link</a>',
+    "[markdown link](javascript:alert(3))",
+    "[mixed case](JaVaScRiPt:alert(4))",
+    "[data link](data:text/html;base64,PHNjcmlwdD5hbGVydCg1KTwvc2NyaXB0Pg==)",
+    "![image](javascript:alert(6))",
+    '<div style="background:url(javascript:alert(7))" onmouseover="alert(8)">styled</div>',
+  ].join("\n\n")
+
+  const elements = elementsOf(parsePage(hostile))
+  assert.ok(elements.length > 0, "the page still renders")
+  for (const el of elements) {
+    assert.notEqual(el.type, "script")
+    for (const [name, value] of Object.entries(el.props)) {
+      assert.ok(!/^on/i.test(name), `event handler prop ${name} survived`)
+      if (name === "href" || name === "src") {
+        assert.ok(
+          !/^\s*(javascript|data):/i.test(String(value)),
+          `${name} kept a dangerous scheme: ${String(value)}`,
+        )
+      }
+    }
+  }
 })
 
 for (const locale of routing.locales) {
@@ -80,13 +128,7 @@ for (const locale of routing.locales) {
         assert.ok(isDocSlug(href.slice("/docs/".length)), `unknown docs link ${href}`)
       }
 
-      const headings = headingLevels(
-        ReactMarkdown({
-          children: source,
-          remarkPlugins: [remarkGfm],
-          rehypePlugins: [rehypeSanitize],
-        }),
-      )
+      const headings = headingLevels(parsePage(source))
       assert.ok(headings.has("h1"), "renders an h1")
       assert.ok(headings.has("h2"), "renders at least one h2")
     })

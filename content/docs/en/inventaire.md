@@ -1,6 +1,6 @@
 # Building an inventory
 
-An **inventory** answers the question "what do the collections hold on this subject?": finding and describing every document that concerns a person, a work, a place, a period or a kind of document. It is done in the "Constituer" step; ingestion is only needed if you then want to read those documents.
+An **inventory** answers the question "what do the collections hold on this subject?": finding and describing every document that concerns a person, a work, a place, a period or a kind of document. It is done in the "Build" step; ingestion is only needed if you then want to read those documents.
 
 ## The approach
 
@@ -9,7 +9,7 @@ An **inventory** answers the question "what do the collections hold on this subj
 3. **Let everything go through the buffer.** Each search drops its results there with their metadata. Anything that did not pass through it cannot be sorted afterwards.
 4. **Characterise before sorting.** Ask for the buffer's statistics: breakdown by type, language, source and period, and cross-tabulations (period × type, for example). It is the fastest way to see what you actually gathered.
 5. **Sort in bulk, after a preview.** "Drop the English-language documents", "keep 1880–1900": the assistant says how many documents are concerned before acting.
-6. **Validate** by adding the buffer to the corpus, then **export** the list as CSV: that is the deliverable of the inventory.
+6. **Validate** with "Add to corpus", then **export** the list as CSV: that is the deliverable of the inventory.
 
 ## Reading the numbers carefully
 

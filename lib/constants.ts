@@ -51,7 +51,6 @@ export const DOC_SLUGS = [
   "inventaire",
   "synthese-sourcee",
   "press",
-  "quotas-and-plans",
   "sharing",
 ] as const
 export type DocSlug = (typeof DOC_SLUGS)[number]

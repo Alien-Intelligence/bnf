@@ -27,9 +27,9 @@ Les deux ne se rédigent pas de la même façon. Sur le catalogue, ne mettez que
 
 L'ingestion rend vos documents consultables par l'assistant de recherche. Elle est **asynchrone** : une fois lancée, le traitement continue côté serveur même si vous fermez la page.
 
-- Seul le **delta** est traité : la première fois, tout le corpus ; ensuite, uniquement les documents ajoutés depuis la dernière ingestion. Les documents retirés de votre sélection cessent d'être consultables au traitement suivant.
+- Seuls les documents nouveaux sont traités : la première fois, tout le corpus ; ensuite, uniquement les documents ajoutés depuis la dernière ingestion. Les documents retirés de votre sélection cessent d'être consultables au traitement suivant.
 - La page affiche les phases (lecture des notices, récupération des pages à la BnF, description des images, préparation du texte, indexation) et une estimation du temps restant. Les traitements de plusieurs projets se partagent la cadence que la BnF autorise : une file d'attente peut s'afficher.
-- Certains documents ne peuvent pas être ajoutés : sans texte lisible, ou non numérisés à la BnF. La page indique combien et pourquoi. Les documents en échec peuvent être relancés.
+- Certains documents ne sont pas ajoutés : la page affiche leur nombre et la raison (sans texte lisible, ou non numérisés à la BnF). Les documents en échec peuvent être relancés.
 - Un document numérisé sans couche de texte peut être transcrit **à la demande**, après une confirmation qui affiche le coût ; l'assistant ne lance jamais cette transcription de lui-même, et un budget par projet la plafonne.
 - Sans ingestion, l'étape « Rechercher » n'a rien à interroger : l'assistant vous le dit et vous renvoie vers « Ingérer ».
 
@@ -37,7 +37,7 @@ L'ingestion rend vos documents consultables par l'assistant de recherche. Elle e
 
 Vous posez des questions en langage naturel. L'assistant cherche dans les passages indexés (par sens, ou par mots-clés avec filtres sur le type, la langue, la source), lit le texte autour d'un passage quand il faut du contexte, puis répond en citant ses sources.
 
-- **Citations** : chaque affirmation renvoie à l'ARK et au folio. Cliquez sur la référence pour ouvrir la page exacte à la BnF. Sans folio sûr, l'assistant cite en prose plutôt que d'en inventer un.
+- **Citations** : chaque affirmation renvoie à l'ARK et au folio. Un clic sur la référence affiche la source dans l'application ; un lien du panneau ouvre le document sur Gallica. Sans folio sûr, l'assistant cite en prose plutôt que d'en inventer un.
 - **Notes** : l'assistant rédige des notes en Markdown dans le **carnet** du projet. Une note existante s'enrichit plutôt que de se dupliquer, l'ancienne version est conservée à chaque correction, et le carnet s'exporte en Markdown.
 - **Qualité de la reconnaissance de texte (OCR)** : quand un folio est mal reconnu, la note qui le cite porte automatiquement un avertissement de la BnF, et l'assistant doit citer à la lettre sans « réparer » le texte.
 - **Mémoire du projet** : l'assistant consigne les constats et les pistes ; vous pouvez consulter et supprimer ces éléments depuis la mémoire du projet.

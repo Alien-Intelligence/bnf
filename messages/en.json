@@ -1230,7 +1230,10 @@
     "subtitle": "How to build a corpus from the BnF, ingest it, then question it with cited sources.",
     "nav": {
       "label": "Documentation pages",
-      "signIn": "Sign in"
+      "signIn": "Sign in",
+      "previous": "Previous page",
+      "next": "Next page",
+      "pager": "Page-to-page navigation"
     },
     "pages": {
       "getting-started": {
@@ -1239,7 +1242,7 @@
       },
       "three-steps": {
         "title": "The three steps",
-        "summary": "Constituer, Ingérer, Rechercher: what each step does."
+        "summary": "Build, Ingest, Research: what each step does."
       },
       "inventaire": {
         "title": "Building an inventory",
@@ -1253,13 +1256,9 @@
         "title": "Working with the press",
         "summary": "Build a corpus of periodical issues, not titles."
       },
-      "quotas-and-plans": {
-        "title": "Quotas and plans",
-        "summary": "Trial, pilot, paid: what is counted and what happens at the limit."
-      },
       "sharing": {
         "title": "Sharing a project",
-        "summary": "Give access to a person, a group or an organisation."
+        "summary": "Give a group read-only or edit access."
       }
     }
   },

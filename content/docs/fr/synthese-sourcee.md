@@ -7,7 +7,7 @@ Une **synthèse sourcée** répond à une question historique à partir des docu
 1. **Posez une question à la fois.** Une question précise (« comment la presse présente-t-elle tel événement en 1889 ? ») donne de meilleurs passages qu'un sujet vaste. Pour un sujet large, enchaînez plusieurs questions : chacune enrichira la même note.
 2. **Laissez l'assistant chercher et lire.** Il combine la recherche par sens et la recherche par mots-clés, puis lit le texte autour des passages prometteurs. Il répond uniquement à partir de ce qu'il a lu dans votre corpus ; s'il ne trouve presque rien, il vous dit que le corpus ne couvre probablement pas ce point plutôt que de combler avec des connaissances générales.
 3. **Demandez une note.** Elle est rédigée dans le carnet : titre, sous-titres, listes, citations. Pour l'enrichir, demandez un complément : l'assistant ajoute le nouveau passage à la fin au lieu de tout réécrire. Les notes peuvent se renvoyer les unes aux autres, par exemple une note de synthèse qui pointe vers des notes de détail.
-4. **Vérifiez.** Cliquez sur chaque référence : la page correspondante s'ouvre à la BnF, au bon folio.
+4. **Vérifiez.** Cliquez sur chaque référence : la source s'affiche dans l'application, avec son folio ; un lien du panneau ouvre le document sur Gallica.
 
 ## Ce que l'application garantit, et ce qu'elle ne garantit pas
 

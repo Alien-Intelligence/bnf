@@ -1,15 +1,15 @@
-# The three steps: Constituer, Ingérer, Rechercher
+# The three steps: Build, Ingest, Research
 
-## 1. Constituer: build the corpus
+## 1. Build the corpus
 
 You describe your subject, the period and the sources you want; the assistant queries the BnF and prepares the list of documents. The screen is split in two: the conversation on the left, the state of your corpus on the right.
 
 ### The buffer
 
-Every search the assistant runs drops its results into the **search buffer** (the "tampon"): a staging area that is visible, persistent, and separate from the corpus. Results arrive with their metadata (title, author, date, type, source), which is what lets you sort them afterwards: "keep only the press", "drop documents after 1950".
+Every search the assistant runs drops its results into the **research buffer**: a staging area that is visible, persistent, and separate from the corpus. Results arrive with their metadata (title, author, date, type, source), which is what lets you sort them afterwards: "keep only the press", "drop documents after 1950".
 
 - The buffer is **not** the corpus. Clearing the buffer leaves the corpus untouched.
-- **Add to the corpus** validates the buffer's candidates and creates a new version of the corpus.
+- **Add to corpus** validates the buffer's candidates and creates a new version of the corpus.
 - A bulk removal (by language, period, type…) is **previewed** first: the assistant tells you how many documents it concerns before removing them.
 
 ### Understanding the corpus
@@ -23,21 +23,21 @@ The right-hand panel shows the number of documents, their breakdown by type, lan
 
 They are not queried the same way. In the catalogue, use only what can appear on a record (a name, a title). In Gallica, each extra word removes results; prefer a precise field (author, title, date, document type) to a long query. The assistant applies these rules for you, and you can ask it to show the exact query it ran.
 
-## 2. Ingérer: ingest
+## 2. Ingest
 
 Ingestion makes your documents searchable by the research assistant. It is **asynchronous**: once started, processing continues on the server even if you close the page.
 
-- Only the **delta** is processed: the first time, the whole corpus; afterwards, only the documents added since the last ingestion. Documents you removed from your selection stop being searchable at the next run.
+- Only new documents are processed: the first time, the whole corpus; afterwards, only the documents added since the last ingestion. Documents you removed from your selection stop being searchable at the next run.
 - The page shows the phases (reading records, fetching pages from the BnF, describing images, preparing text, indexing) and an estimate of the remaining time. Runs from several projects share the pace the BnF allows, so a queue may be shown.
-- Some documents cannot be added: no readable text, or not digitised at the BnF. The page says how many and why. Failed documents can be retried.
+- Some documents are not added: the page shows how many and the reason (no readable text, or not digitised at the BnF). Failed documents can be retried.
 - A digitised document with no text layer can be transcribed **on demand**, after a confirmation that shows the cost; the assistant never starts this transcription on its own, and a per-project budget caps it.
-- Without an ingestion, the "Rechercher" step has nothing to query: the assistant tells you so and sends you back to "Ingérer".
+- Without an ingestion, the "Research" step has nothing to query: the assistant tells you so and sends you back to "Ingest".
 
-## 3. Rechercher: research
+## 3. Research
 
 You ask questions in natural language. The assistant searches the indexed passages (by meaning, or by keywords with filters on type, language and source), reads the text around a passage when it needs context, then answers with its sources.
 
-- **Citations**: every claim points to the ARK and the folio. Click the reference to open the exact page at the BnF. Without a reliable folio, the assistant cites in prose rather than inventing one.
+- **Citations**: every claim points to the ARK and the folio. A click on the reference shows the source in the application; a link in the panel opens the document on Gallica. Without a reliable folio, the assistant cites in prose rather than inventing one.
 - **Notes**: the assistant writes Markdown notes in the project's **notebook**. An existing note is extended rather than duplicated, the previous version is kept at each correction, and the notebook can be exported as Markdown.
 - **Text recognition (OCR) quality**: when a folio is poorly recognised, any note citing it automatically carries a BnF warning, and the assistant must quote verbatim without "repairing" the text.
 - **Project memory**: the assistant records findings and leads; you can review and delete these items from the project memory.
