@@ -69,6 +69,47 @@ const FETCH_ORDER_INDEX_BUILD_TIMEOUT_MS = 15 * 60_000;
 const QUEUE_SETUP_LOCK_KEY = `${PGBOSS_SCHEMA}.queue_setup`;
 const QUEUE_SETUP_LOCK_POLL_MS = 250;
 
+/**
+ * Wall-clock ceiling of the wait before a queue is created: the advisory setup
+ * lock and the `pgboss.job` lock the create takes, together. One index build's
+ * own ceiling, since the holder of the advisory lock is usually building one.
+ */
+const QUEUE_SETUP_LOCK_WAIT_MS = FETCH_ORDER_INDEX_BUILD_TIMEOUT_MS;
+
+/**
+ * How long one attempt waits for the ACCESS EXCLUSIVE lock on `pgboss.job`.
+ * Short on purpose: from the moment the request is queued, every statement on
+ * `pgboss.job` (every send, fetch, complete and fail of every worker) queues
+ * behind it, so a long wait would stall the whole pipeline. A timed-out attempt
+ * rolls back, which releases that queue at once, and is retried after a pause.
+ */
+const QUEUE_CREATE_LOCK_TIMEOUT_MS = 1_000;
+
+/** Pause after a timed-out attempt: doubled per attempt, capped, so the others' traffic runs in between. */
+const QUEUE_CREATE_RETRY_BASE_MS = 250;
+const QUEUE_CREATE_RETRY_MAX_MS = 4_000;
+
+/** Postgres SQLSTATE of a statement cancelled by `lock_timeout`. */
+const LOCK_NOT_AVAILABLE = "55P03";
+
+/** The two waits of a queue's setup; overridable so a test need not wait out the real ceiling. */
+export interface QueueSetupTimings {
+  /** Ceiling of the wait for the setup locks (see QUEUE_SETUP_LOCK_WAIT_MS). */
+  lockWaitMs: number;
+  /** One attempt's `lock_timeout` on `pgboss.job` (see QUEUE_CREATE_LOCK_TIMEOUT_MS). */
+  createLockTimeoutMs: number;
+}
+
+const DEFAULT_SETUP_TIMINGS: QueueSetupTimings = {
+  lockWaitMs: QUEUE_SETUP_LOCK_WAIT_MS,
+  createLockTimeoutMs: QUEUE_CREATE_LOCK_TIMEOUT_MS,
+};
+
+/** pg-boss's expiry ceiling (attorney.js POLICY.MAX_EXPIRATION_HOURS). */
+const MAX_EXPIRATION_HOURS = 24;
+
+const QUEUE_POLICIES: readonly string[] = ["standard", "short", "singleton", "stately"];
+
 /** The partition table of a queue, or null when the queue does not exist. */
 async function queuePartition(client: Client, queue: string): Promise<string | null> {
   const { rows } = await client.query<{ partition_name: string }>(
@@ -98,15 +139,14 @@ async function indexState(client: Client, index: string): Promise<"absent" | "in
  * worker that has the lock waits for every older snapshot to end, so the two
  * would deadlock. Bounded by one index build's own ceiling.
  */
-async function lockQueueSetup(client: Client): Promise<void> {
-  const deadline = Date.now() + FETCH_ORDER_INDEX_BUILD_TIMEOUT_MS;
+async function lockQueueSetup(client: Client, deadline: number, waitMs: number): Promise<void> {
   for (;;) {
     const { rows } = await client.query<{ locked: boolean }>("SELECT pg_try_advisory_lock(hashtext($1)) AS locked", [
       QUEUE_SETUP_LOCK_KEY,
     ]);
     if (rows[0]?.locked === true) return;
     if (Date.now() >= deadline) {
-      throw new Error(`PgBossQueue: another worker held the queue setup lock for ${FETCH_ORDER_INDEX_BUILD_TIMEOUT_MS} ms`);
+      throw new Error(`PgBossQueue: another worker held the queue setup lock for ${waitMs} ms`);
     }
     await delay(QUEUE_SETUP_LOCK_POLL_MS);
   }
@@ -131,6 +171,96 @@ async function buildFetchOrderIndex(client: Client, queue: string): Promise<void
      ON ${schema}.${client.escapeIdentifier(table)} (${FETCH_ORDER_COLUMNS})
      WHERE state < ${client.escapeLiteral(FETCHABLE_BELOW_STATE)}`,
   );
+}
+
+function assertQueueArg(ok: boolean, message: string): void {
+  if (!ok) throw new Error(`PgBossQueue: ${message}`);
+}
+
+/**
+ * The JSON `pgboss.create_queue` takes: the keys, the defaults and the checks of
+ * pg-boss 10.4's own `createQueue` (manager.js createQueue, attorney.js
+ * checkQueueArgs), which this module no longer calls (see createQueueLocked).
+ * A key left undefined is dropped by JSON.stringify, as pg-boss's own call does,
+ * and the function then writes NULL. Only the policy has a default, as in pg-boss.
+ */
+export function queueCreateArgs(options: PgBoss.Queue): string {
+  const policy = options.policy ?? "standard";
+  assertQueueArg(QUEUE_POLICIES.includes(policy), `${policy} is not a valid queue policy`);
+  const { retryLimit, retryDelay, retryBackoff, expireInSeconds, retentionMinutes, deadLetter } = options;
+  assertQueueArg(retryDelay === undefined || (Number.isInteger(retryDelay) && retryDelay >= 0), "retryDelay must be an integer >= 0");
+  assertQueueArg(retryLimit === undefined || (Number.isInteger(retryLimit) && retryLimit >= 0), "retryLimit must be an integer >= 0");
+  assertQueueArg(retryBackoff === undefined || typeof retryBackoff === "boolean", "retryBackoff must be either true or false");
+  assertQueueArg(expireInSeconds === undefined || expireInSeconds >= 1, "expireInSeconds must be at least 1");
+  assertQueueArg(
+    expireInSeconds === undefined || expireInSeconds / 60 / 60 < MAX_EXPIRATION_HOURS,
+    `expiration cannot exceed ${MAX_EXPIRATION_HOURS} hours`,
+  );
+  assertQueueArg(retentionMinutes === undefined || retentionMinutes >= 1, "retentionMinutes must be at least 1");
+  assertQueueArg(deadLetter === undefined || typeof deadLetter === "string", "deadLetter must be a string");
+  return JSON.stringify({ policy, retryLimit, retryDelay, retryBackoff, expireInSeconds, retentionMinutes, deadLetter });
+}
+
+/** Whether a failed statement was cut off by `lock_timeout`. */
+function isLockTimeout(err: unknown): boolean {
+  return typeof err === "object" && err !== null && "code" in err && err.code === LOCK_NOT_AVAILABLE;
+}
+
+/** Undo a failed attempt. A rollback that fails too (a dead connection) must not hide the first error. */
+async function rollbackQuietly(client: Client): Promise<void> {
+  await client.query("ROLLBACK").catch((e: unknown) => console.error("[pg-boss] queue setup rollback failed:", e));
+}
+
+/**
+ * Create the queue under ACCESS EXCLUSIVE on `pgboss.job`, unless it exists.
+ *
+ * pg-boss's `create_queue` ends with ATTACH PARTITION, which only takes SHARE
+ * UPDATE EXCLUSIVE on `pgboss.job`. A session that builds its partition list of
+ * `pgboss.job` while that attach commits keeps a stale list (Postgres 17, upstream
+ * bug #19690, an accepted trade-off): on that pooled connection inserts into the
+ * new queue fail with "no partition of relation job found", and reads, fetches,
+ * completes and fails of it see no row, until the table is invalidated again.
+ * Under ACCESS EXCLUSIVE no session is partway through reading `pgboss.job`, so
+ * none can hold a list that the attach then outdates.
+ *
+ * The transaction holds only the lock, the existence re-check and the create (the
+ * fetch-order index is built after it). An attempt that cannot get the lock within
+ * `lock_timeout` rolls back and is retried with backoff until `deadline`.
+ */
+async function createQueueLocked(
+  client: Client,
+  name: string,
+  options: PgBoss.Queue,
+  deadline: number,
+  timings: QueueSetupTimings,
+): Promise<void> {
+  const args = queueCreateArgs(options);
+  const job = `${client.escapeIdentifier(PGBOSS_SCHEMA)}.job`;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT set_config('lock_timeout', $1, true)", [`${timings.createLockTimeoutMs}ms`]);
+      await client.query(`LOCK TABLE ${job} IN ACCESS EXCLUSIVE MODE`);
+      // Another worker (an older one without the advisory lock) may have created it meanwhile.
+      if ((await queuePartition(client, name)) === null) {
+        await client.query(`SELECT ${client.escapeIdentifier(PGBOSS_SCHEMA)}.create_queue($1, $2::json)`, [name, args]);
+      }
+      await client.query("COMMIT");
+      return;
+    } catch (e) {
+      await rollbackQuietly(client);
+      if (isAlreadyExists(e)) return;
+      if (!isLockTimeout(e)) throw e;
+      const pause = Math.min(QUEUE_CREATE_RETRY_MAX_MS, QUEUE_CREATE_RETRY_BASE_MS * 2 ** attempt);
+      if (Date.now() + pause >= deadline) {
+        throw new Error(
+          `PgBossQueue: could not lock ${PGBOSS_SCHEMA}.job to create queue ${name} within ${timings.lockWaitMs} ms ` +
+            `(${attempt + 1} attempts: another session kept it)`,
+        );
+      }
+      await delay(pause);
+    }
+  }
 }
 
 /** The policy a caller declares, with the transport's chosen defaults filled in. */
@@ -181,7 +311,10 @@ export class PgBossQueue implements QueueClient {
    * connectionTimeoutMillis) and the read-model one — so neither a job send
    * nor a count can wait forever for a client or a statement.
    */
-  constructor(private readonly poolConfig: PoolConfig) {}
+  constructor(
+    private readonly poolConfig: PoolConfig,
+    private readonly timings: QueueSetupTimings = DEFAULT_SETUP_TIMINGS,
+  ) {}
 
   async start(): Promise<void> {
     if (this.boss) return;
@@ -300,15 +433,11 @@ export class PgBossQueue implements QueueClient {
       const before = await queuePartition(client, name);
       if (before !== null && (await indexState(client, fetchOrderIndexName(before))) === "valid") return;
 
-      await lockQueueSetup(client);
+      const deadline = Date.now() + this.timings.lockWaitMs;
+      await lockQueueSetup(client, deadline, this.timings.lockWaitMs);
       try {
         if ((await queuePartition(client, name)) === null) {
-          // A worker older than this lock can still win the create: the queue then exists.
-          await this.b()
-            .createQueue(name, options)
-            .catch((e: unknown) => {
-              if (!isAlreadyExists(e)) throw e;
-            });
+          await createQueueLocked(client, name, options, deadline, this.timings);
         }
         await buildFetchOrderIndex(client, name);
       } finally {
