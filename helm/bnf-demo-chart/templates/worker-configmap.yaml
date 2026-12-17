@@ -139,4 +139,9 @@ data:
   # ai-memories/tech/repos/bnf/ingest-hardening) — otherwise a permanently-dead
   # callback URL gets re-driven by every sweep forever.
   RECONCILER_MAX_CALLBACK_FAILURES: {{ .Values.worker.config.reconcilerMaxCallbackFailures | quote }}
+
+  # --- queue_depth heartbeat ---
+  # Cadence of the `queue_depth` log event (worker-v2/src/live/queue-depth.ts);
+  # its absence is the worker-silent alert.
+  QUEUE_DEPTH_INTERVAL_MS: {{ .Values.worker.config.queueDepthIntervalMs | quote }}
 {{- end }}

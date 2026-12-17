@@ -1,5 +1,6 @@
 {
   "name": "bnf-broker",
+  "version": "0.20.2",
   "private": true,
   "type": "module",
   "description": "BnF partner-API broker — OAuth token + shared rate governance + verbatim proxy.",

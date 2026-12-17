@@ -1,9 +1,62 @@
 import "server-only"
 import { z } from "zod"
 
+import { assertBootMailEnv } from "@/lib/mail/config"
+
 // ---------------------------------------------------------------------------
 // Boot-time env — required for the server to start.
 // ---------------------------------------------------------------------------
+
+/**
+ * Upper bound on BNF_BILLING.requestTimeoutMs: a platform call that has not
+ * answered in two minutes will not answer, and the monthly push must fail
+ * visibly instead of hanging the job (CLAUDE_ERROR_PATTERNS §14).
+ */
+export const BNF_BILLING_REQUEST_TIMEOUT_MS_CEILING = 120_000
+
+/** The JSON in BNF_BILLING: every key required, nothing else accepted. */
+const bnfBillingSchema = z.strictObject({
+  pushEnabled: z.boolean(),
+  platformApiUrl: z
+    .string()
+    .url()
+    .refine((u) => u.startsWith("https://"), { message: "must be an https:// URL" }),
+  pushStartHourUtc: z.number().int().min(0).max(23),
+  requestTimeoutMs: z.number().int().positive().max(BNF_BILLING_REQUEST_TIMEOUT_MS_CEILING),
+})
+
+export type BnfBillingEnv = z.infer<typeof bnfBillingSchema>
+
+/**
+ * BNF_BILLING arrives as one JSON string. Every problem is reported on a path
+ * under BNF_BILLING, naming the offending key; the raw value is never echoed.
+ */
+const bnfBillingEnvSchema = z.string().transform((raw, ctx): BnfBillingEnv => {
+  let json: unknown
+  try {
+    json = JSON.parse(raw)
+  } catch {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "BNF_BILLING is not valid JSON" })
+    return z.NEVER
+  }
+  const parsed = bnfBillingSchema.safeParse(json)
+  if (!parsed.success) {
+    for (const issue of parsed.error.issues) {
+      const key = issue.path.length > 0 ? issue.path.join(".") : "(root)"
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `BNF_BILLING.${key}: ${issue.message}` })
+    }
+    return z.NEVER
+  }
+  return parsed.data
+})
+
+/**
+ * Upper bound on READINESS_DB_TIMEOUT_MS. The readiness probe's own
+ * timeoutSeconds must exceed the DB bound or kubelet gives up first and the
+ * route never gets to answer 503; 10 s is the pool's connection ceiling
+ * (DB_CONNECTION_TIMEOUT_MS), past which a bound adds nothing.
+ */
+export const READINESS_DB_TIMEOUT_MS_CEILING = 10_000
 
 /**
  * The boot env schema. Exported for lib/env.test.ts ONLY — the app reads the
@@ -15,6 +68,15 @@ export const bootEnvSchema = z.object({
   BETTER_AUTH_URL: z.string().url(),
   ANTHROPIC_API_KEY: z.string().min(1),
   APP_URL: z.string().url(),
+  // Wall-clock bound (ms) on the readiness route's `SELECT 1` (GET /api/readyz):
+  // past it the route answers 503 instead of hanging the kubelet probe. REQUIRED,
+  // no default (CLAUDE_ERROR_PATTERNS §9/§14): the chart renders it from
+  // `config.readinessDbTimeoutMs`. Digits only, 1..READINESS_DB_TIMEOUT_MS_CEILING.
+  READINESS_DB_TIMEOUT_MS: z
+    .string()
+    .regex(/^\d+$/, "must be a whole number of milliseconds")
+    .transform(Number)
+    .pipe(z.number().int().min(1).max(READINESS_DB_TIMEOUT_MS_CEILING)),
   // Not read by the app: ingest callbacks are signed with a per-job secret
   // generated at submit time and stored on ingest_job.callback_secret
   // (IngestService.submit, app/api/internal/ingest/[job_id]/progress). The
@@ -88,6 +150,13 @@ export const bootEnvSchema = z.object({
   // server throws at boot rather than silently defaulting (CLAUDE_ERROR_PATTERNS
   // §10). Ignored under the default `anthropic` provider.
   OPENROUTER_API_KEY: z.string().min(1).optional(),
+  // Monthly usage push to the Alien platform (WP16). One strict JSON object,
+  // every key required, no defaults — see bnfBillingSchema.
+  BNF_BILLING: bnfBillingEnvSchema,
+  // Platform API token the monthly push authenticates with. OPTIONAL at the
+  // schema level, REQUIRED when BNF_BILLING.pushEnabled (superRefine below).
+  // Never logged, never defaulted (CLAUDE_ERROR_PATTERNS §10).
+  PLATFORM_USAGE_REPORT_TOKEN: z.string().optional(),
 })
   .superRefine((cfg, ctx) => {
     // SSO is all or nothing: the four AUTHENTIK_* together, or none of them.
@@ -119,6 +188,16 @@ export const bootEnvSchema = z.object({
         message:
           "OPENROUTER_API_KEY is required when AGENT_PROVIDER=openrouter " +
           "(set it in .env.local, sk-or-…).",
+      })
+    }
+    // The push authenticates with the token: push on and no token must refuse
+    // to boot, push off needs none (an env without the token keeps its
+    // ExternalSecret Ready).
+    if (cfg.BNF_BILLING.pushEnabled && (cfg.PLATFORM_USAGE_REPORT_TOKEN ?? "").trim() === "") {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["PLATFORM_USAGE_REPORT_TOKEN"],
+        message: "PLATFORM_USAGE_REPORT_TOKEN is required when BNF_BILLING.pushEnabled is true",
       })
     }
     // The broker path resolves Gallica documents from their manifest, which
@@ -174,7 +253,7 @@ export const authentik: AuthentikConfig | null =
     : null
 
 // Gates both the server-side genericOAuth plugin (lib/auth.ts) and the sign-in
-// button (app/[locale]/sign-in). Derived from `authentik`, so the two cannot
+// button (app/[locale]/(workspace)/sign-in). Derived from `authentik`, so the two cannot
 // disagree.
 export const ssoEnabled: boolean = authentik !== null
 
@@ -367,3 +446,7 @@ export function requireBnfRateEnv(): BnfRateEnv {
 
 // Boot check — see the section comment above.
 assertBootBnfRateEnv(process.env)
+
+// Mail boot check: BNF_MAIL and MAIL_SERVICE_ACCOUNT_KEY are required, always
+// (lib/mail/config.ts). A pod without them refuses to start, naming the key.
+assertBootMailEnv(process.env)

@@ -24,7 +24,7 @@ import type { WorkspaceStep } from "@/lib/constants"
 import { USER_ROLE, type PolicyUser, type User } from "@/models/users/schema"
 import type { ProjectWithShares } from "@/models/projects/schema"
 
-/** The admin console (app/[locale]/admin) is for admins only. */
+/** The admin console (app/[locale]/(workspace)/admin) is for admins only. */
 export function mayOpenAdminConsole(user: Pick<User, "role">): boolean {
   return user.role === USER_ROLE.ADMIN
 }

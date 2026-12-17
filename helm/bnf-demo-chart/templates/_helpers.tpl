@@ -285,3 +285,87 @@ DATABASE_URL built in database-externalsecret.yaml points sslrootcert here.
 {{- define "bnf-demo.databaseCaDir" -}}
 /etc/bnf-database
 {{- end -}}
+
+{{/*
+The app's BNF_BILLING: one JSON object from config.billing, every key required
+(lib/env.ts parses it strictly at boot). `required` cannot be used here: it
+treats the boolean false as empty, and pushEnabled=false is a legitimate value.
+A missing key fails the render naming it; types and ranges are checked here too
+so a bad value fails `helm template` instead of crash-looping the pod.
+*/}}
+{{- define "bnf-demo.billingJson" -}}
+{{- $cfg := .Values.config.billing | default dict -}}
+{{- range $key := list "pushEnabled" "platformApiUrl" "pushStartHourUtc" "requestTimeoutMs" -}}
+{{- if not (hasKey $cfg $key) -}}
+{{- fail (printf "config.billing.%s is required" $key) -}}
+{{- end -}}
+{{- if kindIs "invalid" (get $cfg $key) -}}
+{{- fail (printf "config.billing.%s is required (got null)" $key) -}}
+{{- end -}}
+{{- end -}}
+{{- if not (kindIs "bool" $cfg.pushEnabled) -}}
+{{- fail (printf "config.billing.pushEnabled must be true or false (got %v)" $cfg.pushEnabled) -}}
+{{- end -}}
+{{- if not (and (kindIs "string" $cfg.platformApiUrl) (hasPrefix "https://" $cfg.platformApiUrl)) -}}
+{{- fail "config.billing.platformApiUrl must be an https:// URL" -}}
+{{- end -}}
+{{- $hour := float64 (include "bnf-demo.numberValue" (dict "value" $cfg.pushStartHourUtc "name" "config.billing.pushStartHourUtc" "what" "a whole number in 0..23")) -}}
+{{- if or (lt $hour 0.0) (gt $hour 23.0) (ne $hour (floor $hour)) -}}
+{{- fail (printf "config.billing.pushStartHourUtc must be a whole number in 0..23 (got %v)" $hour) -}}
+{{- end -}}
+{{- $timeout := float64 (include "bnf-demo.numberValue" (dict "value" $cfg.requestTimeoutMs "name" "config.billing.requestTimeoutMs" "what" "a whole number of milliseconds in 1..120000")) -}}
+{{- if or (lt $timeout 1.0) (gt $timeout 120000.0) (ne $timeout (floor $timeout)) -}}
+{{- fail (printf "config.billing.requestTimeoutMs must be a whole number of milliseconds in 1..120000 (got %v)" $timeout) -}}
+{{- end -}}
+{{- dict "pushEnabled" $cfg.pushEnabled "platformApiUrl" $cfg.platformApiUrl "pushStartHourUtc" (int64 $hour) "requestTimeoutMs" (int64 $timeout) | toJson -}}
+{{- end -}}
+
+{{/*
+The app's BNF_MAIL: one JSON object, every key required (lib/mail/config.ts
+parses it strictly). A missing key, or a sendTimeoutMs that is not a whole
+number in 1..60000, fails `helm template` instead of the pod's boot check.
+*/}}
+{{- define "bnf-demo.bnfMailJson" -}}
+{{- $m := required "config.mail is required" .Values.config.mail -}}
+{{- $out := dict -}}
+{{- range $key := list "senderAddress" "senderName" "replyTo" "delegatedUser" -}}
+{{- $v := required (printf "config.mail.%s is required" $key) (index $m $key) -}}
+{{- if not (kindIs "string" $v) -}}
+{{- fail (printf "config.mail.%s must be a string (got %q)" $key (toString $v)) -}}
+{{- end -}}
+{{- $_ := set $out $key $v -}}
+{{- end -}}
+{{- $what := "a whole number of milliseconds in 1..60000" -}}
+{{- $raw := required "config.mail.sendTimeoutMs is required" $m.sendTimeoutMs -}}
+{{- $timeout := float64 (include "bnf-demo.numberValue" (dict "value" $raw "name" "config.mail.sendTimeoutMs" "what" $what)) -}}
+{{- if or (lt $timeout 1.0) (gt $timeout 60000.0) (ne $timeout (floor $timeout)) -}}
+{{- fail (printf "config.mail.sendTimeoutMs must be %s (got %v)" $what $timeout) -}}
+{{- end -}}
+{{- $_ := set $out "sendTimeoutMs" (int64 $timeout) -}}
+{{- $out | toJson -}}
+{{- end -}}
+
+{{/*
+The readiness route's database-ping bound in ms (app env READINESS_DB_TIMEOUT_MS).
+A whole number in 1..10000 — the app refuses to boot on anything else
+(READINESS_DB_TIMEOUT_MS_CEILING in lib/env.ts) — given as a YAML number or a
+string holding one (`--set-string`), so a fractional 2000.5 fails the render
+instead of crash-looping the pod, and it must stay below the readiness probe's
+own timeout or kubelet gives up before the route can answer 503.
+Returned as the integer's text.
+*/}}
+{{- define "bnf-demo.readinessDbTimeoutMs" -}}
+{{- $what := "a whole number of milliseconds in 1..10000" -}}
+{{- $raw := required "config.readinessDbTimeoutMs is required" .Values.config.readinessDbTimeoutMs -}}
+{{- if not (or (kindIs "int" $raw) (kindIs "int64" $raw) (kindIs "float64" $raw) (and (kindIs "string" $raw) (regexMatch "^[0-9]+(\\.[0-9]+)?$" (trim $raw)))) -}}
+{{- fail (printf "config.readinessDbTimeoutMs must be %s (got %q)" $what (toString $raw)) -}}
+{{- end -}}
+{{- $ms := float64 (toString $raw | trim) -}}
+{{- if or (lt $ms 1.0) (gt $ms 10000.0) (ne $ms (floor $ms)) -}}
+{{- fail (printf "config.readinessDbTimeoutMs must be %s (got %v)" $what $ms) -}}
+{{- end -}}
+{{- if ge (int64 $ms) (mul (int64 .Values.readinessProbe.timeoutSeconds) 1000) -}}
+{{- fail "config.readinessDbTimeoutMs must be below readinessProbe.timeoutSeconds * 1000" -}}
+{{- end -}}
+{{- int64 $ms -}}
+{{- end -}}

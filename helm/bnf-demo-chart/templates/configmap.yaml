@@ -10,6 +10,10 @@ metadata:
 data:
   BETTER_AUTH_URL: {{ .Values.config.publicUrl | quote }}
   APP_URL: {{ .Values.config.publicUrl | quote }}
+  # Bound on the readiness route's database ping (app/api/readyz): validated as a
+  # whole number in the app's boot range and below the readiness probe's timeout
+  # (bnf-demo.readinessDbTimeoutMs, _helpers.tpl).
+  READINESS_DB_TIMEOUT_MS: {{ include "bnf-demo.readinessDbTimeoutMs" . | quote }}
   CLUSTER_MODE: {{ .Values.config.clusterMode | quote }}
   BNF_MCP_URL: {{ .Values.config.bnfMcpUrl | quote }}
   # App-side BnF MCP rate limiter (lib/mcp/rate-limit.ts). The buckets are
@@ -18,6 +22,11 @@ data:
   # fails the render (bnf-demo.bnfRateShare). The wait budget is per call and
   # is not divided; the app bounds it at boot (lib/env.ts).
   BNF_MCP_RATES: {{ include "bnf-demo.bnfMcpRatesJson" . | quote }}
+  # Monthly usage push configuration (lib/env.ts BNF_BILLING, strict JSON).
+  BNF_BILLING: {{ include "bnf-demo.billingJson" . | quote }}
+  # Transactional mail (lib/mail): one strict JSON object, every key required.
+  # The service account key arrives as MAIL_SERVICE_ACCOUNT_KEY via -app-creds.
+  BNF_MAIL: {{ include "bnf-demo.bnfMailJson" . | quote }}
   DATACLUSTER_MCP_URL: {{ .Values.config.dataclusterMcpUrl | quote }}
   OTEL_SERVICE_NAME: {{ .Values.config.otelServiceName | quote }}
   # BnF partner API host (lib/bnf/direct.ts). Required by the app's boot schema;

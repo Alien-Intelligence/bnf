@@ -102,6 +102,22 @@ export const POST = withAuth(async (req, user, bouncer, ctx: RouteCtx) => {
 The handler is ~10 lines: parse, load, authorize, delegate, respond. All
 business logic lives in `CorpusService.addArks` (see [api-layers.md](api-layers.md)).
 
+## Probe routes — `livez` / `readyz` (unauthenticated)
+
+`app/api/livez/route.ts` and `app/api/readyz/route.ts` are the only routes
+that skip `withAuth` → Policy → Service, because kubelet carries no session
+and the probes must answer when auth, or the database, is down. They stay
+inside every other rule: typed `ok<T>()` / `serviceUnavailable<T>()` responses
+from `lib/api-response.ts`, types in `models/health/schema.ts`, logic in
+`models/health/` (never inline in the handler).
+
+- `livez` touches no dependency at all (a liveness failure restarts the pod).
+- `readyz` pings the database under `READINESS_DB_TIMEOUT_MS` and answers
+  503 past it; the body is a constant status word, never error text.
+- Nothing else may be added to the unauthenticated surface without amending
+  this section. `/api/health` (lane status, MCP reachability) stays behind
+  `withAuth`.
+
 ## Streaming routes — `text/event-stream`
 
 `POST /api/sessions/:sid/messages` does not return JSON. It returns an SSE

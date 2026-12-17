@@ -1,7 +1,7 @@
 "use client"
 
-// components/layouts/workspace/lang-toggle.tsx
-// LayoutWorkspaceLangToggle — a small FR / EN switch in the workspace header.
+// components/layouts/shared/lang-toggle.tsx
+// LayoutSharedLangToggle — a small FR / EN switch shared by the workspace and public headers.
 // Swaps the active next-intl locale while staying on the current path. Uses the
 // locale-aware router/pathname from @/i18n/navigation so the `as-needed` prefix
 // strategy is honoured (fr → no prefix, en → /en). The agent's streamed output
@@ -13,7 +13,7 @@ import { usePathname, useRouter } from "@/i18n/navigation"
 import { routing } from "@/i18n/routing"
 import { cn } from "@/lib/utils"
 
-export function LayoutWorkspaceLangToggle() {
+export function LayoutSharedLangToggle() {
   const t = useTranslations("nav")
   const locale = useLocale()
   const pathname = usePathname()
@@ -29,7 +29,7 @@ export function LayoutWorkspaceLangToggle() {
 
   return (
     <div
-      className="inline-flex items-center rounded-md border bg-secondary/40 p-0.5 font-mono text-[11px]"
+      className="inline-flex shrink-0 items-center rounded-md border bg-secondary/40 p-0.5 font-mono text-[11px]"
       role="group"
       aria-label={t("language")}
     >

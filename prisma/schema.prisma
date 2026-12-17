@@ -53,6 +53,12 @@ model User {
   onboardingSeen  UserOnboardingSeen[]
   feedback        Feedback[]
   groupMemberships GroupMember[]
+  // Attribution back-relations (WP09). onDelete: Restrict on the owning side
+  // means a user who authored any of these cannot be hard-deleted.
+  messages        Message[]
+  ingestJobs      IngestJob[]
+  notes           Note[]
+  grantedFeatures  OrganizationFeature[]
 
   @@map("user")
 }
@@ -587,14 +593,23 @@ model Message {
   thinking     String?   @map("thinking") // Reserved: interleaved thinking (slice 5+ research agent)
   startedAt    DateTime? @map("started_at")
   finishedAt   DateTime? @map("finished_at")
+  // The user the turn ran for: the sender of a user turn, and the same user on
+  // the assistant row it produced. FK to User, onDelete Restrict. Nullable ONLY
+  // because rows written before the attribution migration have no author;
+  // the service input types make it required for every new row.
+  userId       String?   @map("user_id")
   createdAt    DateTime  @default(now()) @map("created_at")
 
   appSession    AppSession  @relation("SessionMessages", fields: [appSessionId], references: [id])
+  user          User?       @relation(fields: [userId], references: [id], onDelete: Restrict)
   toolCalls     ToolCall[]
   // Reverse side of AppSession.activeMessageId — only one session can point here.
   activeInSession AppSession? @relation("ActiveMessage")
 
   @@unique([appSessionId, seq])
+  // Per-user reads, newest first; its leading column also serves the FK
+  // check when a User row is deleted (Postgres does not index FK columns).
+  @@index([userId, createdAt])
   @@map("message")
 }
 
@@ -671,12 +686,21 @@ model Note {
   // Denormalized citation count — updated by Citation insert/delete triggers or service layer.
   // Used in the notes list to avoid a COUNT join on every render. Reset on note body rewrite.
   citationCount  Int      @default(0) @map("citation_count")
+  // The user who created the note (directly or through the agent on their
+  // behalf). FK to User, onDelete Restrict. Nullable ONLY because notes
+  // written before the attribution migration have no author; the service input
+  // type makes it required for every new note.
+  createdById    String?  @map("created_by_id")
 
   project    Project     @relation(fields: [projectId], references: [id])
+  createdBy  User?       @relation(fields: [createdById], references: [id], onDelete: Restrict)
   appSession AppSession? @relation(fields: [appSessionId], references: [id], onDelete: SetNull)
   versions   NoteVersion[]
   citations  Citation[]
 
+  // Per-user reads, newest first; its leading column also serves the FK check
+  // when a User row is deleted.
+  @@index([createdById, createdAt])
   @@map("note")
 }
 
@@ -758,14 +782,22 @@ model IngestJob {
   // USD cost actually billed, reported by the worker on completion. Set once;
   // commit() adds it to Project.paidOcrSpentUsd. Null until the job finishes.
   paidOcrActualUsd    Decimal?  @map("paid_ocr_actual_usd")
+  // The user who submitted the job. FK to User, onDelete Restrict. Nullable
+  // ONLY because jobs written before the attribution migration have no
+  // submitter; the service input type makes it required for every new job.
+  submittedById   String?   @map("submitted_by_id")
   createdAt       DateTime  @default(now()) @map("created_at")
   startedAt       DateTime? @map("started_at")
   finishedAt      DateTime? @map("finished_at")
 
   project       Project        @relation(fields: [projectId], references: [id])
+  submittedBy   User?          @relation(fields: [submittedById], references: [id], onDelete: Restrict)
   targetVersion CorpusVersion  @relation("TargetVersion", fields: [targetVersionId], references: [id])
   baseVersion   CorpusVersion? @relation("BaseVersion", fields: [baseVersionId], references: [id])
 
+  // Per-user reads, newest first; its leading column also serves the FK check
+  // when a User row is deleted.
+  @@index([submittedById, createdAt])
   @@map("ingest_job")
 }
 
@@ -864,4 +896,50 @@ model BufferItem {
   @@index([projectId, enrichStatus]) // enrichment drain lookup
   @@index([classifierVersion]) // boot reclassifier: rows below the current version
   @@map("buffer_item")
+}
+
+// =============================================================================
+// ORGANIZATIONS AND FEATURES
+// plan / status / feature are plain String (domain enums live in
+// models/organizations/schema.ts). The migration adds CHECK constraints Prisma
+// cannot express (hand-added to the generated SQL): plan and status values;
+// platform_org_id required for a paid org, absent for a trial org, and a positive
+// integer when set; trial_ends_at required for a trial org; period_anchor
+// required for a paid org.
+// =============================================================================
+model Organization {
+  id            String    @id @default(uuid())
+  name          String
+  slug          String    @unique
+  plan          String
+  status        String
+  trialEndsAt   DateTime? @map("trial_ends_at")
+  readOnlyUntil DateTime? @map("read_only_until")
+  // The platform (Alien) organisation billed for this org's usage. Stored as
+  // text although it is an integer serial in the web-app: it is an opaque
+  // cross-service reference, never computed on, and the CHECK keeps it a
+  // positive integer.
+  platformOrgId String?   @unique @map("platform_org_id")
+  // The conversion date (trial/pilot -> paid): anchors the billing period.
+  periodAnchor  DateTime? @map("period_anchor")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  features OrganizationFeature[]
+
+  @@map("organization")
+}
+
+model OrganizationFeature {
+  orgId       String   @map("org_id")
+  feature     String
+  grantedById String   @map("granted_by_id")
+  grantedAt   DateTime @default(now()) @map("granted_at")
+
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  grantedBy User         @relation(fields: [grantedById], references: [id], onDelete: Restrict)
+
+  @@id([orgId, feature])
+  @@index([grantedById])
+  @@map("organization_feature")
 }

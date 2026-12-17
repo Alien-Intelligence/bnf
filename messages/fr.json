@@ -337,7 +337,7 @@
         "read": "Consulter le corpus et mener ses propres recherches",
         "write": "En plus : modifier le corpus et lancer l'ingestion"
       },
-      "ownerNote": "Seul le propriétaire du projet, ou un administrateur, peut le partager ou le supprimer.",
+      "ownerNote": "Seul le propriétaire du projet, ou un administrateur, peut le partager.",
       "grant": "Partager",
       "granted": "« {group} » a maintenant accès au projet ({level}).",
       "currentHeading": "Groupes ayant accès ({count})",
@@ -830,7 +830,7 @@
     "intro": {
       "tag": "Étape 3 · Rechercher",
       "title": "Interrogez votre corpus",
-      "lead": "Dialoguez avec l'agent de recherche, ouvrez les sources citées sur la BnF, et constituez votre carnet de notes.",
+      "lead": "Dialoguez avec l'agent de recherche, consultez les sources citées, et constituez votre carnet de notes.",
       "points": {
         "ask": {
           "title": "Interrogez le corpus",
@@ -838,7 +838,7 @@
         },
         "cite": {
           "title": "Ouvrez les sources",
-          "text": "Chaque citation renvoie à l'ARK et au folio exacts : cliquez pour ouvrir le document sur la BnF (IIIF, Gallica)."
+          "text": "Chaque citation renvoie à l'ARK et au folio exacts : cliquez pour afficher la source dans l'application ; un lien du panneau ouvre le document sur Gallica."
         },
         "carnet": {
           "title": "Constituez votre carnet",
@@ -1068,7 +1068,7 @@
         "enable": "Activer",
         "enabled": "Océrisation incluse ✓",
         "overBudget": "Coût supérieur au budget ({ceiling} $)",
-        "footnote": "Facturé à la page, en dehors de votre abonnement. Le montant est un maximum : un document dont le nombre de pages n'est pas encore connu (un fascicule de presse, par exemple) est compté pour 300 vues, et le montant confirmé est celui qui est facturé. Désactivé par défaut.",
+        "footnote": "Facturé à la page, en dehors de votre abonnement. Le montant est un maximum : un document dont le nombre de pages n'est pas encore connu (un fascicule de presse, par exemple) est compté pour 300 vues, et le montant confirmé est celui qui est facturé.",
         "budget": "Budget plateforme : {spent} $ / {ceiling} $ utilisés"
       },
       "tech": {
@@ -1229,5 +1229,128 @@
     "alien": "Alien Intelligence",
     "bnf": "BnF — Bibliothèque nationale de France",
     "bnfFull": "Bibliothèque nationale de France"
+  },
+  "landing": {
+    "meta": {
+      "siteName": "Alien Intelligence × BnF",
+      "title": "Constituez, ingérez, interrogez votre corpus BnF — Alien Intelligence × BnF",
+      "description": "Constituez un corpus dans les collections de la BnF, ingérez-le, puis interrogez-le : l'agent IA répond par des notes qui citent chaque source."
+    },
+    "og": {
+      "eyebrow": "Alien Intelligence × BnF",
+      "title": "Votre corpus. Vos sources. Votre recherche.",
+      "tagline": "Constituer, ingérer, rechercher — avec des notes qui citent leurs sources."
+    },
+    "header": {
+      "home": "Accueil — Alien Intelligence × BnF",
+      "signIn": "Se connecter",
+      "requestDemo": "Demander une démonstration"
+    },
+    "hero": {
+      "eyebrow": "Alien Intelligence × BnF",
+      "title": "Votre corpus. Vos sources. Votre recherche.",
+      "subtitle": "Un espace de travail pour explorer les collections de la Bibliothèque nationale de France : un agent IA vous aide à constituer un corpus de documents, à l'ingérer, puis à l'interroger. Chaque réponse cite ses sources, à la page près.",
+      "requestDemo": "Demander une démonstration",
+      "signIn": "Se connecter",
+      "watchVideo": "Voir la vidéo"
+    },
+    "video": {
+      "ariaLabel": "Vidéo de présentation : de la constitution du corpus à la note sourcée",
+      "placeholderTitle": "Vidéo de présentation",
+      "placeholderBody": "En moins de deux minutes : constituer un corpus, l'ingérer, puis obtenir une note de recherche avec ses citations."
+    },
+    "steps": {
+      "eyebrow": "Comment ça marche",
+      "title": "Trois étapes, un seul fil de travail",
+      "intro": "Chaque étape garde la mémoire du projet : le travail s'accumule d'une session à l'autre au lieu de repartir de zéro.",
+      "items": {
+        "constituer": {
+          "label": "Constituer",
+          "title": "Rassembler les documents utiles",
+          "body": "Vous décrivez votre sujet à un agent qui parcourt le catalogue et Gallica, vous propose des documents identifiés par leur ARK et ajuste le corpus avec vous. Vous voyez à tout moment sa taille, sa période, ses langues et ses lacunes."
+        },
+        "ingerer": {
+          "label": "Ingérer",
+          "title": "Préparer le corpus pour la recherche",
+          "body": "Les documents sont lus, découpés et indexés en tâche de fond ; vous pouvez fermer la page et revenir. Quand vous ajoutez des documents, seule la différence est traitée."
+        },
+        "rechercher": {
+          "label": "Rechercher",
+          "title": "Obtenir des réponses sourcées",
+          "body": "Vous posez vos questions au corpus. L'agent répond et rédige des notes de recherche dont chaque affirmation renvoie à un document et à un folio, ouvert d'un clic dans la visionneuse de la BnF."
+        }
+      }
+    },
+    "audience": {
+      "eyebrow": "Pour qui",
+      "title": "Pensé pour celles et ceux qui travaillent sur les collections",
+      "intro": "Le travail reste sous votre contrôle : vous choisissez les documents, vous vérifiez les sources, vous gardez les notes.",
+      "items": {
+        "researchers": {
+          "title": "Chercheurs et doctorants",
+          "body": "Constituer un corpus thématique sur une période ou un titre de presse, puis l'interroger sans relire des milliers de pages."
+        },
+        "librarians": {
+          "title": "Bibliothécaires et documentalistes",
+          "body": "Préparer des sélections documentaires, comprendre la composition d'un fonds et en documenter la provenance."
+        },
+        "teams": {
+          "title": "Équipes et laboratoires",
+          "body": "Partager un projet, son corpus et ses notes avec des collègues, en lecture ou pour y travailler ensemble."
+        }
+      }
+    },
+    "cta": {
+      "title": "Voir l'outil sur votre sujet",
+      "body": "Demandez une démonstration : nous constituons ensemble un premier corpus et vous montrons une note sourcée de bout en bout. Vous avez déjà un compte ? Connectez-vous.",
+      "requestDemo": "Demander une démonstration",
+      "signIn": "Se connecter"
+    },
+    "footer": {
+      "line": "Alien Intelligence × BnF — Espace de recherche sur corpus",
+      "signIn": "Se connecter",
+      "requestDemo": "Demander une démonstration"
+    }
+  },
+  "docs": {
+    "title": "Documentation",
+    "subtitle": "Comment constituer un corpus de la BnF, l'ingérer, puis l'interroger avec des sources citées.",
+    "nav": {
+      "label": "Pages de documentation",
+      "signIn": "Se connecter",
+      "previous": "Page précédente",
+      "next": "Page suivante",
+      "pager": "Navigation entre les pages"
+    },
+    "pages": {
+      "getting-started": {
+        "title": "Prendre en main",
+        "summary": "Projets, corpus, notes : ce qu'il faut savoir avant de commencer."
+      },
+      "three-steps": {
+        "title": "Les trois étapes",
+        "summary": "Constituer, Ingérer, Rechercher : ce que fait chaque étape."
+      },
+      "inventaire": {
+        "title": "Dresser un inventaire",
+        "summary": "Retrouver et décrire tout ce que les collections contiennent sur un sujet."
+      },
+      "synthese-sourcee": {
+        "title": "Rédiger une synthèse sourcée",
+        "summary": "Répondre à une question historique avec une source par affirmation."
+      },
+      "press": {
+        "title": "Travailler sur la presse",
+        "summary": "Constituer un corpus de numéros de périodiques, et non de titres."
+      },
+      "sharing": {
+        "title": "Partager un projet",
+        "summary": "Donner accès à un groupe, en lecture seule ou en édition."
+      }
+    }
+  },
+  "markdown": {
+    "footnoteLabel": "Notes de bas de page",
+    "footnoteBackLabel": "Retour à la référence {index}"
   }
 }
