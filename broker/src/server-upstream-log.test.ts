@@ -1,0 +1,136 @@
+/**
+ * The `upstream_error` log line: exactly one JSON line per non-2xx upstream
+ * outcome on POST /fetch, none on a 2xx. Same harness as server.test.ts (own
+ * process, upstream replaced by an undici MockAgent). The 429 test is last: it
+ * freezes the `external` bucket.
+ */
+import { after, before, beforeEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { createServer as createProbe } from "node:net";
+import type { Server } from "node:http";
+
+import { MockAgent, setGlobalDispatcher } from "undici";
+
+const UPSTREAM_ORIGIN = "https://gallica.bnf.fr";
+const SECRET_QUERY = "ark=secret-identifier&token=abc123";
+
+let mock: MockAgent;
+let server: Server;
+let baseUrl: string;
+let lines: Array<Record<string, unknown>> = [];
+
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const probe = createProbe();
+    probe.once("error", reject);
+    probe.listen(0, () => {
+      const address = probe.address();
+      if (address === null || typeof address === "string") {
+        reject(new Error("probe has no TCP address"));
+        return;
+      }
+      probe.close(() => resolve(address.port));
+    });
+  });
+}
+
+before(async () => {
+  const port = await freePort();
+  const bucket = { rpm: 600, burst: 20 };
+  const buckets = ["global", "manifest", "external", "presentation", "image", "iiifLegacy", "catalogue", "gallicaSru", "grapheData", "datePeriodique", "documentTdm"];
+  process.env.PORT = String(port);
+  process.env.BNF_CLIENT_KEY = "test-key";
+  process.env.BNF_CLIENT_SECRET = "test-secret";
+  process.env.BNF_RATES = JSON.stringify(Object.fromEntries(buckets.map((b) => [b, bucket])));
+  process.env.BNF_ACQUIRE_MAX_WAIT_MS = "50";
+  process.env.BNF_UPSTREAM_TIMEOUT_MS = "100";
+
+  mock = new MockAgent();
+  mock.disableNetConnect();
+  mock.enableNetConnect(/^127\.0\.0\.1(:\d+)?$/);
+  setGlobalDispatcher(mock);
+
+  const { useSink } = await import("./logger.js");
+  useSink((line) => lines.push(JSON.parse(line) as Record<string, unknown>));
+  ({ server } = await import("./server.js"));
+  if (!server.listening) await new Promise<void>((resolve) => server.once("listening", resolve));
+  baseUrl = `http://127.0.0.1:${port}`;
+});
+
+after(async () => {
+  await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
+  await mock.close();
+});
+
+beforeEach(() => {
+  lines = [];
+});
+
+async function fetchViaBroker(path: string): Promise<Response> {
+  return fetch(`${baseUrl}/fetch`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ url: `${UPSTREAM_ORIGIN}${path}?${SECRET_QUERY}` }),
+  });
+}
+
+function only(): Record<string, unknown> {
+  assert.equal(lines.length, 1, `expected exactly one line, got ${JSON.stringify(lines)}`);
+  const line = lines[0];
+  assert.ok(line);
+  assert.equal(line.event, "upstream_error");
+  assert.equal(line.upstream_host, "gallica.bnf.fr");
+  assert.equal(line.bucket, "external");
+  assert.equal(line.retried, false);
+  assert.equal(typeof line.latency_ms, "number");
+  const raw = JSON.stringify(line);
+  assert.ok(!raw.includes("secret-identifier") && !raw.includes("abc123") && !raw.includes("/x"), "no path/query in the line");
+  return line;
+}
+
+test("a 2xx emits no line", async () => {
+  mock.get(UPSTREAM_ORIGIN).intercept({ path: /^\/ok/, method: "GET" }).reply(200, "fine");
+  const res = await fetchViaBroker("/ok");
+  assert.equal(res.status, 200);
+  assert.deepEqual(lines, []);
+});
+
+test("an upstream 500 emits exactly one line carrying the status", async () => {
+  mock.get(UPSTREAM_ORIGIN).intercept({ path: /^\/x500/, method: "GET" }).reply(500, "boom");
+  const res = await fetchViaBroker("/x500");
+  assert.equal(res.status, 500);
+  const line = only();
+  assert.equal(line.level, "error");
+  assert.equal(line.outcome, "http_status");
+  assert.equal(line.upstream_status, 500);
+});
+
+test("an upstream timeout emits one line with its distinct outcome", async () => {
+  mock.get(UPSTREAM_ORIGIN).intercept({ path: /^\/xslow/, method: "GET" }).reply(200, "late").delay(500);
+  const res = await fetchViaBroker("/xslow");
+  assert.equal(res.status, 502);
+  const line = only();
+  assert.equal(line.outcome, "timeout");
+  assert.equal(line.upstream_status, 0);
+  assert.equal(line.error_kind, "TimeoutError");
+});
+
+test("a network error emits one line with its distinct outcome", async () => {
+  mock.get(UPSTREAM_ORIGIN).intercept({ path: /^\/xnet/, method: "GET" }).replyWithError(new Error("socket hang up"));
+  const res = await fetchViaBroker("/xnet");
+  assert.equal(res.status, 502);
+  const line = only();
+  assert.equal(line.outcome, "network_error");
+  assert.equal(line.upstream_status, 0);
+  assert.ok(!JSON.stringify(line).includes("socket hang up"), "error message is not logged");
+});
+
+test("an upstream 429 emits exactly one line, identifiable by status", async () => {
+  mock.get(UPSTREAM_ORIGIN).intercept({ path: /^\/x429/, method: "GET" }).reply(429, "slow down", { headers: { "retry-after": "120" } });
+  const res = await fetchViaBroker("/x429");
+  assert.equal(res.status, 429);
+  const line = only();
+  assert.equal(line.level, "error");
+  assert.equal(line.outcome, "http_status");
+  assert.equal(line.upstream_status, 429);
+});

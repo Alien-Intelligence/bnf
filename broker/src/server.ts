@@ -26,6 +26,11 @@
  * status), and a request the broker sheds itself carries the shedding bucket's
  * refill time in whole seconds (>= 1), so callers back off by the real wait
  * instead of guessing. No header otherwise.
+ *
+ * Alerting: every non-2xx upstream outcome (HTTP status, timeout, network or
+ * token failure, truncated/failed body) also emits exactly ONE JSON
+ * `upstream_error` line on stdout (logger.ts) — never a path, query or
+ * credential. The CSV above is unchanged; it is live code, not replaced.
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 
@@ -35,6 +40,7 @@ import { isAllowedUpstream } from "./config.js";
 import { config, partnerApiHost } from "./env.js";
 import { truncatedBodyError } from "./body.js";
 import { CallLog } from "./calls.js";
+import { logUpstreamError, type UpstreamOutcome } from "./logger.js";
 import { BUCKET_NAMES, createBuckets, planFor, type BucketName } from "./plan.js";
 import { acquireAll, BucketShedError, retryAfterToEpochMs } from "./rate.js";
 import { getAuthHeader, invalidateToken } from "./token.js";
@@ -71,6 +77,22 @@ function send(
  */
 function shedRetryAfterSeconds(neededMs: number): string {
   return String(Math.max(1, Math.ceil(neededMs / 1000)));
+}
+
+/** The OAuth token could not be obtained — nothing was sent upstream. */
+class TokenError extends Error {}
+
+/**
+ * Classify a transport failure and name it without its message (a message can
+ * echo the URL): `TimeoutError` is the AbortSignal.timeout abort; otherwise the
+ * undici `cause.code` (ECONNRESET, ENOTFOUND…) or the error class.
+ */
+function classifyTransportError(e: unknown): { outcome: UpstreamOutcome; errorKind: string } {
+  if (e instanceof TokenError) return { outcome: "token_error", errorKind: "TokenError" };
+  if (e instanceof Error && e.name === "TimeoutError") return { outcome: "timeout", errorKind: "TimeoutError" };
+  const cause = e instanceof Error ? e.cause : undefined;
+  const code = typeof cause === "object" && cause !== null && "code" in cause ? String(cause.code) : null;
+  return { outcome: "network_error", errorKind: code ?? (e instanceof Error ? e.name : "unknown") };
 }
 
 /** Request body exceeded `maxBodyBytes` → mapped to HTTP 413. */
@@ -205,7 +227,11 @@ async function handleFetch(req: IncomingMessage, res: ServerResponse): Promise<v
     };
     if (plan.auth) {
       if (forceFreshToken) invalidateToken();
-      headers.authorization = await getAuthHeader();
+      try {
+        headers.authorization = await getAuthHeader();
+      } catch (e) {
+        throw new TokenError("token mint failed", { cause: e });
+      }
     }
     return undiciFetch(target, {
       method: "GET",
@@ -227,7 +253,10 @@ async function handleFetch(req: IncomingMessage, res: ServerResponse): Promise<v
   } catch (e) {
     // Token-mint failure or upstream transport failure — surface as 502 so the
     // caller treats it as transient and backs off.
-    log(502, "upstream_error", waitMs, Date.now() - tFetchStart, null);
+    const fetchFailedMs = Date.now() - tFetchStart;
+    const { outcome, errorKind } = classifyTransportError(e);
+    log(502, "upstream_error", waitMs, fetchFailedMs, null);
+    logUpstreamError({ outcome, upstream_status: 0, bucket: plan.label, upstream_host: target.host, latency_ms: fetchFailedMs, retried: reminted, error_kind: errorKind });
     return send(res, 502, "text/plain", `upstream/token error: ${e instanceof Error ? e.message : String(e)}`);
   }
   const fetchMs = Date.now() - tFetchStart;
@@ -253,7 +282,18 @@ async function handleFetch(req: IncomingMessage, res: ServerResponse): Promise<v
   }
   log(upstream.status, note, waitMs, fetchMs, retryAfter);
 
-  const bytes = Buffer.from(await upstream.arrayBuffer());
+  const upstreamError = (outcome: UpstreamOutcome, errorKind?: string): void =>
+    logUpstreamError({ outcome, upstream_status: upstream.status, bucket: plan.label, upstream_host: target.host, latency_ms: fetchMs, retried: reminted, ...(errorKind === undefined ? {} : { error_kind: errorKind }) });
+
+  let bytes: Buffer;
+  try {
+    bytes = Buffer.from(await upstream.arrayBuffer());
+  } catch (e) {
+    // The caller still gets the 500 from the top-level handler; this adds the
+    // alertable line it would otherwise lack.
+    upstreamError("body_error", e instanceof Error ? e.name : "unknown");
+    throw e;
+  }
   // Truncation guard — see body.ts for the incident this prevents. A mismatch
   // between the buffered body and the upstream's declared content-length is a
   // transport failure the caller must retry (502), never a body to mirror.
@@ -268,8 +308,10 @@ async function handleFetch(req: IncomingMessage, res: ServerResponse): Promise<v
   );
   if (truncated) {
     log(502, "truncated_upstream", waitMs, fetchMs, retryAfter);
+    upstreamError("truncated_body");
     return send(res, 502, "text/plain", truncated);
   }
+  if (upstream.status < 200 || upstream.status >= 300) upstreamError("http_status");
   const ct = upstream.headers.get("content-type") ?? "application/octet-stream";
   send(res, upstream.status, ct, bytes, retryAfter);
 }
