@@ -313,7 +313,24 @@ export class NoteService {
     return { note, rejected, invalidFolios }
   }
 
+  /**
+   * Delete a note with everything that hangs off it. Citation and NoteVersion
+   * reference the note with RESTRICT, so a bare `note.delete` fails on any note
+   * that was ever edited or cites a document. One transaction, children first:
+   * a failure leaves the note whole, never half-deleted. Nothing else points at
+   * a note or at one of its versions (no "current version" pointer exists);
+   * `[[note:<id>]]` links in other notes are body text, not rows. Feedback rows
+   * name a note by plain id with no FK and are kept as the audit record — the
+   * admin reader already shows a vanished target unresolved.
+   *
+   * Throws (Prisma P2025) when the note does not exist, after the child deletes
+   * matched nothing; the transaction rolls back.
+   */
   static async delete(id: string): Promise<void> {
-    await prisma.note.delete({ where: { id } })
+    await prisma.$transaction([
+      prisma.citation.deleteMany({ where: { noteId: id } }),
+      prisma.noteVersion.deleteMany({ where: { noteId: id } }),
+      prisma.note.delete({ where: { id } }),
+    ])
   }
 }
