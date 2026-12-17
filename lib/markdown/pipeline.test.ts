@@ -15,12 +15,33 @@ import ReactMarkdown, { type Components, type Options } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import rehypeSanitize from "rehype-sanitize"
 
-import { MARKDOWN_COMPONENTS as CHAT_COMPONENTS } from "@/components/layouts/corpus/streaming-markdown"
+import { NOTE_MD_COMPONENTS } from "@/components/cards/notes/note-body-components"
+import { CHAT_MD_COMPONENTS as CHAT_COMPONENTS } from "@/components/layouts/corpus/streaming-markdown-components"
+import { docsComponents } from "@/components/layouts/docs/markdown-components"
 import { linkTargetProps } from "./links"
-import { assertNoRawHtml, MARKDOWN_PIPELINE } from "./pipeline"
+import { assertNoRawHtml, markdownPipeline, type MarkdownLabels } from "./pipeline"
+import { anchorProps, headingClass } from "./props"
 
 type ElementProps = { children?: ReactNode; [prop: string]: unknown }
-type Config = Pick<Options, "remarkPlugins" | "rehypePlugins" | "urlTransform">
+type Config = Pick<Options, "remarkPlugins" | "rehypePlugins" | "urlTransform" | "remarkRehypeOptions">
+
+const FR: MarkdownLabels = {
+  footnoteLabel: "Notes de bas de page",
+  footnoteBackLabel: (n) => `Retour à la référence ${n}`,
+}
+const EN: MarkdownLabels = {
+  footnoteLabel: "Footnotes",
+  footnoteBackLabel: (n) => `Back to reference ${n}`,
+}
+/** The pipeline of one block, as the surfaces build it with useMarkdownPipeline(). */
+const block = (idPrefix = "a", labels: MarkdownLabels = EN) => markdownPipeline({ idPrefix, labels })
+const MARKDOWN_PIPELINE = block()
+
+const SURFACE_COMPONENTS = {
+  docs: docsComponents((props) => createElement("a", props)),
+  notes: NOTE_MD_COMPONENTS,
+  chat: CHAT_COMPONENTS,
+} as const
 
 const SURFACES = [
   "components/layouts/docs/markdown.tsx",
@@ -87,6 +108,120 @@ test("footnote links still resolve through the chat component overrides", () => 
   assert.ok(danglingAnchors(FOOTNOTE_PAGE, MARKDOWN_PIPELINE, dropsId).length > 0)
 })
 
+// --- one id space per block ---------------------------------------------------
+
+/** Element ids of one parsed block. */
+function idsOf(source: string, config: Config, components?: Components): string[] {
+  return inspect(source, config, components)
+    .elements.map((el) => el.props.id)
+    .filter((id): id is string => typeof id === "string")
+}
+
+test("two blocks on one page share no id, and each block's links resolve inside that block", () => {
+  for (const [surface, components] of Object.entries(SURFACE_COMPONENTS)) {
+    const first = block("A")
+    const second = block("B")
+    const idsFirst = idsOf(FOOTNOTE_PAGE, first, components)
+    const idsSecond = idsOf(FOOTNOTE_PAGE, second, components)
+    assert.ok(idsFirst.length >= 4, `${surface}: references and notes carry ids`)
+    assert.deepEqual(idsFirst.filter((id) => idsSecond.includes(id)), [], `${surface}: duplicate ids across blocks`)
+    // every in-page link of a block resolves among that block's own ids (never the other block's)
+    for (const [own, other] of [[first, idsSecond], [second, idsFirst]] as const) {
+      const ids = idsOf(FOOTNOTE_PAGE, own, components)
+      const hrefs = inspect(FOOTNOTE_PAGE, own, components)
+        .elements.map((el) => el.props.href)
+        .filter((href): href is string => typeof href === "string" && href.startsWith("#"))
+      assert.ok(hrefs.length >= 4)
+      for (const href of hrefs) {
+        assert.ok(ids.includes(href.slice(1)), `${surface}: ${href} resolves to its own block`)
+        assert.ok(!other.includes(href.slice(1)), `${surface}: ${href} points into the other block`)
+      }
+    }
+  }
+})
+
+test("control: blocks built with one shared prefix (the pre-fix pipeline) collide on every footnote id", () => {
+  const shared: Config = { ...block("A"), remarkRehypeOptions: { clobberPrefix: "user-content-" } }
+  const ids = idsOf(FOOTNOTE_PAGE, shared)
+  assert.ok(ids.length >= 4)
+  // a second block rendered with the same options has exactly the same ids
+  assert.deepEqual(idsOf(FOOTNOTE_PAGE, shared), ids)
+})
+
+test("the footnote section heading id is scoped to its block too", () => {
+  assert.ok(idsOf(FOOTNOTE_PAGE, block("A")).includes("user-content-A-footnote-label"))
+  assert.ok(!idsOf(FOOTNOTE_PAGE, block("A")).includes("footnote-label"))
+})
+
+test("an id prefix with no usable character is refused", () => {
+  assert.throws(() => block(":::"), /no usable character/)
+  assert.equal(block(":R1:").remarkRehypeOptions.clobberPrefix, "user-content-R1-")
+})
+
+// --- footnote labels and accessible names -------------------------------------
+
+/** The footnote section's heading text and its back-links' accessible names. */
+function footnoteTexts(labels: MarkdownLabels, components: Components) {
+  const { elements, texts } = inspect(FOOTNOTE_PAGE, block("A", labels), components)
+  const heading = elements.find((el) => el.type === "h2")
+  const backLinks = elements.filter((el) => el.type === "a" && "data-footnote-backref" in el.props)
+  return { heading, backLinks, texts }
+}
+
+test("the footnote section heading and back-link names are in the page's language, on every surface", () => {
+  for (const [surface, components] of Object.entries(SURFACE_COMPONENTS)) {
+    for (const [labels, label, back] of [
+      [FR, "Notes de bas de page", "Retour à la référence 1"],
+      [EN, "Footnotes", "Back to reference 1"],
+    ] as const) {
+      const { heading, backLinks, texts } = footnoteTexts(labels, components)
+      assert.ok(texts.includes(label), `${surface}: heading text ${label}`)
+      assert.ok(!(labels === FR && texts.includes("Footnotes")), `${surface}: no English default on a French page`)
+      assert.equal(heading?.props.className, "sr-only", `${surface}: the heading stays visually hidden`)
+      assert.equal(backLinks[0]?.props["aria-label"], back, `${surface}: back-link name`)
+    }
+  }
+})
+
+test("anchorProps keeps the footnote attributes and nothing else; headingClass hides only the footnote label", () => {
+  assert.deepEqual(
+    anchorProps({
+      id: "x", "aria-label": "n", "aria-describedby": "d", "data-footnote-ref": true, href: "#y", node: {}, onClick: 1,
+    }),
+    { id: "x", "aria-label": "n", "aria-describedby": "d", "data-footnote-ref": true },
+  )
+  assert.equal(headingClass("sr-only", "text-xl"), "sr-only")
+  assert.equal(headingClass(undefined, "text-xl"), "text-xl")
+})
+
+test("surface overrides forward id and the accessible attributes of footnote links", () => {
+  for (const [surface, components] of Object.entries(SURFACE_COMPONENTS)) {
+    const { elements } = inspect(FOOTNOTE_PAGE, block("A"), components)
+    const refs = elements.filter((el) => el.type === "a" && "data-footnote-ref" in el.props)
+    assert.ok(refs.length >= 2, `${surface}: references`)
+    assert.ok(refs.every((el) => typeof el.props.id === "string"), `${surface}: reference id`)
+    const ids = new Set(elements.map((el) => el.props.id))
+    assert.ok(
+      refs.every((el) => typeof el.props["aria-describedby"] === "string" && ids.has(el.props["aria-describedby"])),
+      `${surface}: aria-describedby names the footnote heading of its own block`,
+    )
+    const backs = elements.filter((el) => el.type === "a" && "data-footnote-backref" in el.props)
+    assert.ok(backs.length >= 2 && backs.every((el) => typeof el.props["aria-label"] === "string"), `${surface}: back-link name`)
+    assert.ok(elements.filter((el) => el.type === "li").every((el) => typeof el.props.id === "string"), `${surface}: li id`)
+  }
+})
+
+test("note body overrides: removing id from li or h2, or the footnote attributes from a, goes red", () => {
+  const withoutId: Components = { ...NOTE_MD_COMPONENTS, li: ({ children }) => createElement("li", null, children) }
+  assert.deepEqual(danglingAnchors(FOOTNOTE_PAGE, MARKDOWN_PIPELINE, NOTE_MD_COMPONENTS), [])
+  assert.ok(danglingAnchors(FOOTNOTE_PAGE, MARKDOWN_PIPELINE, withoutId).length > 0)
+  const plainA: Components = { ...NOTE_MD_COMPONENTS, a: ({ href, children }) => createElement("a", { href }, children) }
+  const names = (components: Components) =>
+    inspect(FOOTNOTE_PAGE, MARKDOWN_PIPELINE, components).elements.filter((el) => el.props["aria-label"] !== undefined)
+  assert.ok(names(NOTE_MD_COMPONENTS).length >= 2)
+  assert.equal(names(plainA).length, 0)
+})
+
 test("control: the default sanitiser schema leaves footnote links dangling", () => {
   const withDefaultSchema: Config = { remarkPlugins: [remarkGfm], rehypePlugins: [rehypeSanitize] }
   assert.ok(danglingAnchors(FOOTNOTE_PAGE, withDefaultSchema).length > 0)
@@ -95,7 +230,8 @@ test("control: the default sanitiser schema leaves footnote links dangling", () 
 test("every markdown surface renders through the shared pipeline and owns no sanitiser of its own", () => {
   for (const file of SURFACES) {
     const source = readFileSync(path.join(process.cwd(), file), "utf8")
-    assert.match(source, /\.\.\.MARKDOWN_PIPELINE/, `${file} must spread MARKDOWN_PIPELINE`)
+    assert.match(source, /useMarkdownPipeline\(\)/, `${file} must build its pipeline with useMarkdownPipeline()`)
+    assert.match(source, /\.\.\.pipeline\b/, `${file} must spread the pipeline`)
     assert.doesNotMatch(source, /from "rehype-sanitize"|rehypePlugins=\{/, `${file} must not configure plugins itself`)
   }
 })

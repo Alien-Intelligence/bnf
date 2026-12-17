@@ -12,7 +12,7 @@ import ReactMarkdown from "react-markdown"
 
 import { DOC_SLUGS, DOCS_CONTENT_DIR, isDocSlug } from "@/lib/constants"
 import { routing } from "@/i18n/routing"
-import { MARKDOWN_PIPELINE } from "@/lib/markdown/pipeline"
+import { markdownPipeline } from "@/lib/markdown/pipeline"
 import { docFilePath, isAppLocale, loadDocSource } from "./content"
 import fr from "@/messages/fr.json"
 import en from "@/messages/en.json"
@@ -23,9 +23,14 @@ const INTERNAL_DOC_LINK = /\]\((\/docs\/[^)#\s]*)\)/g
 
 // react-dom/server refuses to load under the react-server condition this suite
 // runs with, so the page is parsed through the same react-markdown pipeline as
-// the route (MARKDOWN_PIPELINE, imported by both) and the element tree is inspected. `next build` renders them for real.
+// the route (markdownPipeline, used by both) and the element tree is inspected. `next build` renders them for real.
+const PAGE_PIPELINE = markdownPipeline({
+  idPrefix: "page",
+  labels: { footnoteLabel: "Footnotes", footnoteBackLabel: (reference) => `Back to reference ${reference}` },
+})
+
 function parsePage(source: string): ReactNode {
-  return ReactMarkdown({ children: source, ...MARKDOWN_PIPELINE })
+  return ReactMarkdown({ children: source, ...PAGE_PIPELINE })
 }
 
 type ElementProps = { children?: ReactNode; [prop: string]: unknown }

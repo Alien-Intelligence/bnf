@@ -1266,5 +1266,9 @@
     "alien": "Alien Intelligence",
     "bnf": "BnF — National Library of France",
     "bnfFull": "Bibliothèque nationale de France"
+  },
+  "markdown": {
+    "footnoteLabel": "Footnotes",
+    "footnoteBackLabel": "Back to reference {index}"
   }
 }
