@@ -17,21 +17,35 @@ export const PLAN_NAMES = ["trial", "pilot", "paid"] as const
 export type PlanName = (typeof PLAN_NAMES)[number]
 
 /**
- * The metered units. ONE list: the schema below, the usage meter (WP12) and
- * the quota enforcement (WP13) all read it. `tokens` is input plus output,
- * cache and sub-agent tokens included (decision #9).
+ * The quota keys, snake_case, ONE list: the schema below, the usage meter
+ * (WP12) and the quota enforcement (WP13) all read it. They are the meter's
+ * unit names, so one vocabulary runs from config to counter to push.
+ * `tokens` is input plus output, cache and sub-agent tokens included
+ * (decision #9). `projects`, `notes` and `docs_per_corpus` are counts checked
+ * at creation, not metered units.
  */
-export const QUOTA_UNITS = [
+export const QUOTA_KEYS = [
   "tokens",
-  "agentTurns",
-  "pagesIndexed",
-  "paidOcrPages",
-  "visionPages",
+  "agent_turns",
+  "pages_indexed",
+  "ocr_pages",
+  "vision_pages",
   "projects",
   "notes",
-  "docsPerCorpus",
+  "docs_per_corpus",
 ] as const
-export type QuotaUnit = (typeof QUOTA_UNITS)[number]
+export type QuotaKey = (typeof QUOTA_KEYS)[number]
+
+/** The meter's units that count against a quota, and the key each one counts against. */
+export const QUOTA_KEY_FOR_UNIT = {
+  input_tokens: "tokens",
+  output_tokens: "tokens",
+  agent_turns: "agent_turns",
+  pages_indexed: "pages_indexed",
+  ocr_pages: "ocr_pages",
+  vision_pages: "vision_pages",
+} as const satisfies Record<string, QuotaKey>
+export type MeterUnit = keyof typeof QUOTA_KEY_FOR_UNIT
 
 /** How a limit is counted: per calendar month, per year, or as a stock. */
 export const QUOTA_PERIODS = ["month", "year", "total"] as const
@@ -39,12 +53,12 @@ export type QuotaPeriod = (typeof QUOTA_PERIODS)[number]
 
 const quotaSchema = z
   .strictObject({
-    // null = metered, no cap. Nullable deliberately, together with `ceiling`.
-    limit: z.number().int().positive().nullable(),
+    // 0 = none allowed; null = metered, no cap. Nullable deliberately, together with `ceiling`.
+    limit: z.number().int().nonnegative().nullable(),
     // The hard stop: usage past `limit` is overage (paid plans) up to here.
     // A plan that stops at its limit (trial) sets ceiling equal to limit.
     // Alert thresholds (80% of limit, the ceiling) are code, not config (WP13).
-    ceiling: z.number().int().positive().nullable(),
+    ceiling: z.number().int().nonnegative().nullable(),
     period: z.enum(QUOTA_PERIODS),
   })
   .superRefine((quota, ctx) => {
@@ -64,8 +78,8 @@ const quotaSchema = z
     }
   })
 
-const quotasShape = Object.fromEntries(QUOTA_UNITS.map((unit) => [unit, quotaSchema])) as Record<
-  QuotaUnit,
+const quotasShape = Object.fromEntries(QUOTA_KEYS.map((key) => [key, quotaSchema])) as Record<
+  QuotaKey,
   typeof quotaSchema
 >
 
@@ -74,12 +88,24 @@ const planSchema = z.strictObject({
   // null = the plan has no end in days (paid; pilot ends on a cutoff date).
   durationDays: z.number().int().positive().nullable(),
   readOnlyDays: z.number().int().positive(),
+  // The cross-check against BNF_AGENT_MODELS belongs to WP04.2.
   agentModels: z.array(z.string().min(1)).min(1),
 })
 
-const plansShape = Object.fromEntries(PLAN_NAMES.map((name) => [name, planSchema])) as Record<
+// pages_indexed is a stock (decision #8): any period but total stops boot.
+const planWithStockRule = planSchema.superRefine((plan, ctx) => {
+  if (plan.quotas.pages_indexed.period !== "total") {
+    ctx.addIssue({
+      code: "custom",
+      path: ["quotas", "pages_indexed", "period"],
+      message: `must be "total" (pages_indexed is a stock), got "${plan.quotas.pages_indexed.period}"`,
+    })
+  }
+})
+
+const plansShape = Object.fromEntries(PLAN_NAMES.map((name) => [name, planWithStockRule])) as Record<
   PlanName,
-  typeof planSchema
+  typeof planWithStockRule
 >
 
 /** The JSON in BNF_PLANS: every key required, nothing else accepted. */
@@ -87,7 +113,7 @@ export const bnfPlansSchema = z.strictObject(plansShape)
 
 export type BnfPlans = z.infer<typeof bnfPlansSchema>
 export type PlanConfig = BnfPlans[PlanName]
-export type QuotaConfig = PlanConfig["quotas"][QuotaUnit]
+export type QuotaConfig = PlanConfig["quotas"][QuotaKey]
 
 function plansError(detail: string): Error {
   return new Error(
@@ -142,4 +168,18 @@ export function requireBnfPlans(): BnfPlans {
  */
 export function assertBootBnfPlans(source: Record<string, string | undefined>): void {
   parseBnfPlans(source)
+}
+
+/**
+ * The limit and period of one quota of one plan, from the validated plans
+ * (the process's BNF_PLANS unless `plans` is given). `limit` null = metered
+ * with no cap; 0 = none allowed.
+ */
+export function planQuota(
+  plan: PlanName,
+  key: QuotaKey,
+  plans: BnfPlans = requireBnfPlans(),
+): { limit: number | null; period: QuotaPeriod } {
+  const { limit, period } = plans[plan].quotas[key]
+  return { limit, period }
 }
