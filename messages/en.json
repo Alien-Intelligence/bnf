@@ -337,7 +337,7 @@
         "read": "Consult the corpus and run their own research",
         "write": "Also: change the corpus and run ingestion"
       },
-      "ownerNote": "Only the project's owner, or an administrator, can share or delete it.",
+      "ownerNote": "Only the project's owner, or an administrator, can share it.",
       "grant": "Share",
       "granted": "“{group}” now has access to the project ({level}).",
       "currentHeading": "Groups with access ({count})",
@@ -1068,7 +1068,7 @@
         "enable": "Enable",
         "enabled": "OCR included ✓",
         "overBudget": "Cost exceeds the budget (${ceiling})",
-        "footnote": "Billed per page, outside your subscription. The amount is a maximum: a document whose page count is not known yet (such as a press issue) is counted at 300 folios, and the confirmed amount is what is charged. Off by default.",
+        "footnote": "Billed per page, outside your subscription. The amount is a maximum: a document whose page count is not known yet (such as a press issue) is counted at 300 folios, and the confirmed amount is what is charged.",
         "budget": "Platform budget: ${spent} / ${ceiling} used"
       },
       "tech": {

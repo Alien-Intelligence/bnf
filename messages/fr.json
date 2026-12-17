@@ -337,7 +337,7 @@
         "read": "Consulter le corpus et mener ses propres recherches",
         "write": "En plus : modifier le corpus et lancer l'ingestion"
       },
-      "ownerNote": "Seul le propriétaire du projet, ou un administrateur, peut le partager ou le supprimer.",
+      "ownerNote": "Seul le propriétaire du projet, ou un administrateur, peut le partager.",
       "grant": "Partager",
       "granted": "« {group} » a maintenant accès au projet ({level}).",
       "currentHeading": "Groupes ayant accès ({count})",
@@ -1068,7 +1068,7 @@
         "enable": "Activer",
         "enabled": "Océrisation incluse ✓",
         "overBudget": "Coût supérieur au budget ({ceiling} $)",
-        "footnote": "Facturé à la page, en dehors de votre abonnement. Le montant est un maximum : un document dont le nombre de pages n'est pas encore connu (un fascicule de presse, par exemple) est compté pour 300 vues, et le montant confirmé est celui qui est facturé. Désactivé par défaut.",
+        "footnote": "Facturé à la page, en dehors de votre abonnement. Le montant est un maximum : un document dont le nombre de pages n'est pas encore connu (un fascicule de presse, par exemple) est compté pour 300 vues, et le montant confirmé est celui qui est facturé.",
         "budget": "Budget plateforme : {spent} $ / {ceiling} $ utilisés"
       },
       "tech": {
