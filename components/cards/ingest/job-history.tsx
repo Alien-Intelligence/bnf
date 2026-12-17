@@ -5,7 +5,7 @@
 // relative date, and a future link placeholder (job detail view is not in
 // scope for this slice). Handles loading/error/empty per ui-states rules.
 
-import { useLocale, useTranslations } from "next-intl"
+import { useTranslations } from "next-intl"
 import {
   Card,
   CardContent,
@@ -13,7 +13,7 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { BadgeIngestStatus } from "@/components/badges/ingest/status"
-import { formatRelative } from "@/lib/format"
+import { useRelativeTime } from "@/hooks/use-relative-time"
 import { INGEST_STATUS } from "@/models/ingest/schema"
 import type { IngestJobView } from "@/models/ingest/types"
 
@@ -22,7 +22,7 @@ interface Props {
   jobs: IngestJobView[]
 }
 
-/** Total run time of a job (finishedAt − startedAt), compact French units. */
+/** Total run time of a job (finishedAt − startedAt), compact unit suffixes (s, min, h). */
 function formatDuration(
   startedAt: Date | string | null,
   finishedAt: Date | string | null,
@@ -50,7 +50,7 @@ function versionLabel(job: IngestJobView): string | null {
 
 export function CardIngestJobHistory({ jobs }: Props) {
   const t = useTranslations("ingest.history")
-  const locale = useLocale()
+  const relativeTime = useRelativeTime()
 
   return (
     <Card>
@@ -87,7 +87,7 @@ export function CardIngestJobHistory({ jobs }: Props) {
                   ) : null}
                 </div>
                 <div className="ml-auto flex shrink-0 flex-col items-end gap-0.5 text-xs tabular-nums text-muted-foreground">
-                  <span>{formatRelative(job.createdAt, locale)}</span>
+                  <span>{relativeTime(job.createdAt)}</span>
                   {formatDuration(job.startedAt, job.finishedAt) ? (
                     <span>{t("ranFor", { duration: formatDuration(job.startedAt, job.finishedAt) as string })}</span>
                   ) : null}

@@ -12,7 +12,7 @@
 
 import { useMemo } from "react"
 import { ArrowLeft, Download, FileText, HelpCircle, NotebookText, PenLine, RotateCw, X } from "lucide-react"
-import { useFormatter, useNow, useTranslations } from "next-intl"
+import { useTranslations } from "next-intl"
 import { LayoutCorpusChat } from "@/components/layouts/corpus/chat"
 import { NoteBody } from "@/components/cards/notes/note-body"
 import { FeedbackButton } from "@/components/cards/feedback/feedback-button"
@@ -21,6 +21,7 @@ import type { CarnetEntryState } from "@/components/layouts/research/carnet"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
 import { useNote, useNoteDetails } from "@/hooks/api/notes"
+import { useRelativeTime } from "@/hooks/use-relative-time"
 import {
   noteToMarkdown,
   notesToMarkdown,
@@ -339,9 +340,8 @@ function ActiveNotePane({
 
 /** A note's last update, relative, in the active locale (next-intl, not a French-only helper). */
 function NoteUpdatedAt({ date }: { date: Date | string }) {
-  const format = useFormatter()
-  const now = useNow()
-  return <>{format.relativeTime(new Date(date), now)}</>
+  const relativeTime = useRelativeTime()
+  return <>{relativeTime(date)}</>
 }
 
 // ── Single artefact reader (artefact eyebrow + title + meta + body) ─────────

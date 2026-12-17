@@ -1,8 +1,8 @@
 "use client"
 
 import { useState } from "react"
-import { useLocale, useTranslations } from "next-intl"
-import { formatRelative } from "@/lib/format"
+import { useTranslations } from "next-intl"
+import { useRelativeTime } from "@/hooks/use-relative-time"
 import type { AppSession } from "@/models/sessions/schema"
 
 interface CardSessionListItemProps {
@@ -21,12 +21,12 @@ export function CardSessionListItem({
   onArchive,
 }: CardSessionListItemProps) {
   const t = useTranslations("sessions.list")
-  const locale = useLocale()
+  const formatRelativeTime = useRelativeTime()
   const [isRenaming, setIsRenaming] = useState(false)
   const [renameValue, setRenameValue] = useState(session.title)
   const [menuOpen, setMenuOpen] = useState(false)
 
-  const relativeTime = formatRelative(session.updatedAt, locale)
+  const relativeTime = formatRelativeTime(session.updatedAt)
 
   const handleRenameSubmit = () => {
     const trimmed = renameValue.trim()

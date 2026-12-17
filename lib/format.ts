@@ -1,36 +1,57 @@
 // lib/format.ts
-// Small, framework-free formatting helpers shared across cards/lists.
-// Every helper takes the page locale explicitly: there is no default, so a
-// caller can never silently render another language than the page's own. The
+// Relative-time formatting shared by every list. It goes through the next-intl
+// formatter, which carries the page locale AND the app time zone (i18n/request.ts),
+// so the server render and the browser agree on every day boundary. There is no
+// locale default: the caller hands in the formatter of the active page. The
 // agent's own output is never passed through here — see playbook/i18n.md.
 
-const MINUTE = 60_000
-const HOUR = 60 * MINUTE
-const DAY = 24 * HOUR
+import type { createFormatter } from "use-intl/core"
+import { MS_PER_MINUTE } from "@/lib/constants"
+
+export type IntlFormatter = ReturnType<typeof createFormatter>
+
+const MS_PER_HOUR = 60 * MS_PER_MINUTE
+const MS_PER_DAY = 24 * MS_PER_HOUR
+const ABSOLUTE_AFTER_DAYS = 7
+
+/** The relative-time tiers, largest first; the first one the age reaches wins. */
+const TIERS = [
+  { unit: "day", ms: MS_PER_DAY },
+  { unit: "hour", ms: MS_PER_HOUR },
+  { unit: "minute", ms: MS_PER_MINUTE },
+] as const
 
 /**
  * Compact relative time in the page locale: "now", "5 min. ago", "3 hr. ago",
- * "2 days ago" (fr: "maintenant", "il y a 5 min", …), then an absolute
- * "12 Mar" / "12 mars" beyond a week. Used by the session list, the research
- * artefacts picker and the ingest job history so they read identically.
- * `locale` is the active next-intl locale (`useLocale()` / `getLocale()`);
- * `now` is injectable for tests.
+ * "3 days ago" (fr: "maintenant", "il y a 5 min", …), then an absolute date
+ * ("12 Mar" / "12 mars", with the year once it is not the current one) from a
+ * week on. Used by the session list, the artefacts picker, the note header and
+ * the ingest job history, so they all read identically.
  */
 export function formatRelative(
+  format: IntlFormatter,
   date: Date | string,
-  locale: string,
-  now: number = Date.now(),
+  now: Date,
 ): string {
   const d = typeof date === "string" ? new Date(date) : date
-  const diff = now - d.getTime()
-  const rtf = new Intl.RelativeTimeFormat(locale, {
-    numeric: "auto",
-    style: "short",
-  })
+  const age = now.getTime() - d.getTime()
 
-  if (diff < MINUTE) return rtf.format(0, "second")
-  if (diff < HOUR) return rtf.format(-Math.floor(diff / MINUTE), "minute")
-  if (diff < DAY) return rtf.format(-Math.floor(diff / HOUR), "hour")
-  if (diff < 7 * DAY) return rtf.format(-Math.floor(diff / DAY), "day")
-  return d.toLocaleDateString(locale, { day: "numeric", month: "short" })
+  if (age >= ABSOLUTE_AFTER_DAYS * MS_PER_DAY) {
+    const sameYear =
+      format.dateTime(d, { year: "numeric" }) ===
+      format.dateTime(now, { year: "numeric" })
+    return format.dateTime(d, {
+      day: "numeric",
+      month: "short",
+      ...(sameYear ? {} : { year: "numeric" }),
+    })
+  }
+
+  // Whole units, rounded down (59 min stays "59 min", never "1 hr"); a date in
+  // the future (clock skew, a stale `now`) reads as "now".
+  const tier = TIERS.find(({ ms }) => age >= ms)
+  const unit = tier?.unit ?? "second"
+  const whole = tier ? Math.floor(age / tier.ms) : 0
+  const anchor = new Date(now.getTime() - whole * (tier?.ms ?? 0))
+  return format.relativeTime(anchor, { now, unit, style: "short" })
 }

@@ -1,47 +1,70 @@
 // tests/lib/format.test.ts
-// Relative times follow the page locale on every caller: the same instant
-// renders in French on /fr pages and in English on /en pages.
+// Relative and absolute times follow the page locale AND the pinned app time
+// zone: the same instant renders in French on /fr pages and in English on /en
+// pages, on any machine zone. Asserted per locale, so each is proven alone.
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import { createFormatter } from "use-intl/core"
 
+import { APP_TIME_ZONE } from "@/lib/constants"
 import { formatRelative } from "@/lib/format"
 
-const NOW = Date.UTC(2026, 11, 17, 12, 0, 0)
-const ago = (ms: number) => new Date(NOW - ms)
+const NOW = new Date(Date.UTC(2026, 11, 17, 12, 0, 0))
 const MIN = 60_000
 const HOUR = 60 * MIN
 const DAY = 24 * HOUR
 // Intl joins number and unit with a no-break space (\u00a0) in French.
+const NBSP = "\u00a0"
 
-test("formatRelative: just now, fr and en", () => {
-  assert.equal(formatRelative(ago(5_000), "fr", NOW), "maintenant")
-  assert.equal(formatRelative(ago(5_000), "en", NOW), "now")
+const ago = (ms: number) => new Date(NOW.getTime() - ms)
+const rel = (locale: "fr" | "en", date: Date | string, now: Date = NOW) =>
+  formatRelative(createFormatter({ locale, timeZone: APP_TIME_ZONE, now }), date, now)
+
+test("en: just now, minutes, hours, days", () => {
+  assert.equal(rel("en", ago(5_000)), "now")
+  assert.equal(rel("en", ago(5 * MIN)), "5 min. ago")
+  assert.equal(rel("en", ago(59 * MIN + 59_000)), "59 min. ago")
+  assert.equal(rel("en", ago(3 * HOUR)), "3 hr. ago")
+  assert.equal(rel("en", ago(3 * DAY)), "3 days ago")
 })
 
-test("formatRelative: minutes, fr and en", () => {
-  assert.equal(formatRelative(ago(5 * MIN), "fr", NOW), "il y a 5\u00a0min")
-  assert.equal(formatRelative(ago(5 * MIN), "en", NOW), "5 min. ago")
+test("fr: just now, minutes, hours, days", () => {
+  assert.equal(rel("fr", ago(5_000)), "maintenant")
+  assert.equal(rel("fr", ago(5 * MIN)), `il y a 5${NBSP}min`)
+  assert.equal(rel("fr", ago(59 * MIN + 59_000)), `il y a 59${NBSP}min`)
+  assert.equal(rel("fr", ago(3 * HOUR)), `il y a 3${NBSP}h`)
+  assert.equal(rel("fr", ago(3 * DAY)), `il y a 3${NBSP}j`)
 })
 
-test("formatRelative: hours, fr and en", () => {
-  assert.equal(formatRelative(ago(3 * HOUR), "fr", NOW), "il y a 3\u00a0h")
-  assert.equal(formatRelative(ago(3 * HOUR), "en", NOW), "3 hr. ago")
+test("a date after `now` reads as now, never as a future offset", () => {
+  assert.equal(rel("en", new Date(NOW.getTime() + 5 * MIN)), "now")
+  assert.equal(rel("fr", new Date(NOW.getTime() + 5 * MIN)), "maintenant")
 })
 
-test("formatRelative: days, fr and en", () => {
-  assert.equal(formatRelative(ago(2 * DAY), "fr", NOW), "avant-hier")
-  assert.equal(formatRelative(ago(3 * DAY), "fr", NOW), "il y a 3\u00a0j")
-  assert.equal(formatRelative(ago(3 * DAY), "en", NOW), "3 days ago")
+test("en: from a week on, an absolute date; the year once it is not this year", () => {
+  assert.equal(rel("en", ago(30 * DAY)), "Nov 17")
+  assert.equal(rel("en", ago(400 * DAY)), "Nov 12, 2025")
 })
 
-test("formatRelative: beyond a week is an absolute date in the locale", () => {
-  assert.equal(formatRelative(ago(30 * DAY), "fr", NOW), "17 nov.")
-  assert.equal(formatRelative(ago(30 * DAY), "en", NOW), "Nov 17")
+test("fr: from a week on, an absolute date; the year once it is not this year", () => {
+  assert.equal(rel("fr", ago(30 * DAY)), "17 nov.")
+  assert.equal(rel("fr", ago(400 * DAY)), "12 nov. 2025")
 })
 
-test("formatRelative: accepts ISO strings", () => {
-  assert.equal(
-    formatRelative(new Date(NOW - 5 * MIN).toISOString(), "en", NOW),
-    "5 min. ago",
-  )
+test("the day boundary is the app time zone's, not the machine's", () => {
+  // 23:30 UTC on 16 Nov is 00:30 on 17 Nov in Paris (CET, UTC+1).
+  const late = new Date(Date.UTC(2026, 10, 16, 23, 30, 0))
+  assert.equal(rel("en", late), "Nov 17")
+  assert.equal(rel("fr", late), "17 nov.")
+})
+
+test("the current year is read in the app time zone", () => {
+  // 31 Dec 23:30 UTC is already 1 Jan in Paris: a 2026-12-31 date is last year at 2027-01-20.
+  const now = new Date(Date.UTC(2027, 0, 20, 12, 0, 0))
+  const d = new Date(Date.UTC(2026, 11, 31, 23, 30, 0))
+  assert.equal(rel("en", d, now), "Jan 1")
+})
+
+test("accepts ISO strings", () => {
+  assert.equal(rel("en", new Date(NOW.getTime() - 5 * MIN).toISOString()), "5 min. ago")
 })

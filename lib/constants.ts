@@ -8,6 +8,15 @@ import { LOGIN_METHOD } from "@/models/users/schema"
 /** Milliseconds in one minute; the unit of every `N * MS_PER_MINUTE` duration. */
 export const MS_PER_MINUTE = 60_000
 
+/**
+ * The one time zone every date the app prints is formatted in, on the server
+ * and in the browser alike (next-intl `timeZone`). Without it the server renders
+ * in its own zone (UTC in the cluster) and the browser in the reader's, so the
+ * same instant reads as two different days and React rejects the hydration.
+ * The users are BnF staff in France; dates are shown on Paris time.
+ */
+export const APP_TIME_ZONE = "Europe/Paris"
+
 // ---------------------------------------------------------------------------
 // Database pool bounds (lib/db.ts) — every query the app sends is bounded
 // (CLAUDE_ERROR_PATTERNS §14), so a hung statement or an exhausted pool fails
