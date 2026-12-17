@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { describe, it } from "node:test"
 
 import { assertBootMailEnv, parseMailConfig, parseServiceAccountKey, type MailConfig } from "./config"
@@ -249,6 +250,29 @@ describe("assertBootMailEnv", () => {
     assert.throws(
       () => assertBootMailEnv({ ...good, MAIL_SERVICE_ACCOUNT_KEY: "{}" }),
       /MAIL_SERVICE_ACCOUNT_KEY has no non-empty string for: client_email, private_key/,
+    )
+  })
+})
+
+describe(".env.example", () => {
+  /** The KEY=value lines of .env.example (comments and blanks skipped). */
+  function envExample(): Record<string, string> {
+    const env: Record<string, string> = {}
+    for (const line of readFileSync(".env.example", "utf8").split("\n")) {
+      const match = /^([A-Z][A-Z0-9_]*)=(.*)$/.exec(line)
+      if (match) env[match[1]] = match[2]
+    }
+    return env
+  }
+
+  it("ships a BNF_MAIL that parses", () => {
+    assert.doesNotThrow(() => parseMailConfig(envExample()))
+  })
+
+  it("ships a MAIL_SERVICE_ACCOUNT_KEY placeholder the boot check refuses, naming it", () => {
+    assert.throws(
+      () => assertBootMailEnv(envExample()),
+      (err: unknown) => err instanceof MailConfigError && err.message.includes("MAIL_SERVICE_ACCOUNT_KEY"),
     )
   })
 })
