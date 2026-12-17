@@ -44,10 +44,11 @@ resources:
 # measures far more than "the process is alive" and 307s on any path change.
 #
 #   startup   /api/livez — the container's entrypoint waits for Postgres and runs
-#             `prisma migrate deploy` BEFORE the server listens (at most 180 s of
-#             Postgres wait: 60 x (2 s sleep + 1 s pg_isready -t), docker/entrypoint.sh;
-#             then the migrations). The startup probe owns that window
-#             (5 s x 60 = 300 s, above the wait with 120 s left for migrations),
+#             `prisma migrate deploy` BEFORE the server listens. Worst-case wait
+#             against a host that answers nothing: 60 x 2 s pg_isready + 59 x 1 s
+#             sleep = 179 s (docker/entrypoint.sh). The startup probe owns the whole
+#             window (5 s x 60 = 300 s), which leaves 300 - 179 = 121 s for the
+#             migrations and the server's boot,
 #             so liveness needs no initialDelay guess and
 #             a slow migration is not killed by it. Livez, not readyz: the entrypoint
 #             already gates on the database.

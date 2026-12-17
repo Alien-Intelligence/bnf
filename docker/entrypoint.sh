@@ -21,13 +21,17 @@ pg_host=$(echo "$DATABASE_URL" | sed -E 's|.*@([^:/]+).*|\1|')
 pg_port=$(echo "$DATABASE_URL" | sed -nE 's|.*@[^:/]+:([0-9]+).*|\1|p')
 pg_port=${pg_port:-5432}
 
-# Bounded wait: PG_MAX_ATTEMPTS x (PG_RETRY_SLEEP_S sleep + PG_CONNECT_TIMEOUT_S
-# pg_isready connect timeout) = 60 x 3 s = 180 s at most, against a host that
-# drops packets too (pg_isready's own default is 3 s per attempt). The chart's
-# startupProbe window (300 s) must stay above this plus the migrations.
+# Bounded wait, worst case against a host that answers nothing (a silent TCP
+# server or a dropped-packet route):
+#   PG_MAX_ATTEMPTS x PG_CONNECT_TIMEOUT_S + (PG_MAX_ATTEMPTS - 1) x PG_RETRY_SLEEP_S
+#   = 60 x 2 s + 59 x 1 s = 179 s.
+# PG_CONNECT_TIMEOUT_S is 2, not 1: libpq raises any connect_timeout below 2 s to
+# 2 s, so a smaller figure would only make this arithmetic lie. A refused port
+# answers at once and costs about the sleep alone. The chart's startupProbe window
+# (300 s) minus this wait is what the migrations get.
 PG_MAX_ATTEMPTS=60
-PG_RETRY_SLEEP_S=2
-PG_CONNECT_TIMEOUT_S=1
+PG_RETRY_SLEEP_S=1
+PG_CONNECT_TIMEOUT_S=2
 
 echo "[entrypoint] Waiting for Postgres at ${pg_host}:${pg_port}..."
 attempts=0
