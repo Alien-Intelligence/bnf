@@ -53,6 +53,7 @@ model User {
   onboardingSeen  UserOnboardingSeen[]
   feedback        Feedback[]
   groupMemberships GroupMember[]
+  grantedFeatures  OrganizationFeature[]
 
   @@map("user")
 }
@@ -864,4 +865,46 @@ model BufferItem {
   @@index([projectId, enrichStatus]) // enrichment drain lookup
   @@index([classifierVersion]) // boot reclassifier: rows below the current version
   @@map("buffer_item")
+}
+
+// =============================================================================
+// ORGANIZATIONS AND FEATURES
+// plan / status / feature are plain String (domain enums live in
+// models/organizations/schema.ts). The migration adds CHECK constraints Prisma
+// cannot express: plan and status values, and platform_org_id required for a
+// paid org / absent for a trial org (hand-added to the generated SQL).
+// =============================================================================
+model Organization {
+  id            String    @id @default(uuid())
+  name          String
+  slug          String    @unique
+  plan          String
+  status        String
+  trialEndsAt   DateTime? @map("trial_ends_at")
+  readOnlyUntil DateTime? @map("read_only_until")
+  // The platform (Alien) organisation billed for this org's usage.
+  platformOrgId String?   @map("platform_org_id")
+  // The conversion date (trial/pilot -> paid): anchors the billing period.
+  periodAnchor  DateTime? @map("period_anchor")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  features OrganizationFeature[]
+
+  @@map("organization")
+}
+
+model OrganizationFeature {
+  id          String   @id @default(uuid())
+  orgId       String   @map("org_id")
+  feature     String
+  grantedById String   @map("granted_by_id")
+  grantedAt   DateTime @default(now()) @map("granted_at")
+
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  grantedBy User         @relation(fields: [grantedById], references: [id], onDelete: Restrict)
+
+  @@unique([orgId, feature])
+  @@index([grantedById])
+  @@map("organization_feature")
 }
