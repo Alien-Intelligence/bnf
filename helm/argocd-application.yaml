@@ -21,21 +21,14 @@ spec:
     namespace: bnf
 
   # ArgoCD's `helm template` runs without cluster access, so the chart's
-  # lookup-based password/secret preservation does not work — every sync would
-  # otherwise rotate POSTGRES_PASSWORD, BETTER_AUTH_SECRET and JOB_CALLBACK_SECRET,
-  # breaking auth against an initialized Postgres, invalidating all sessions, and
-  # breaking in-flight ingest callbacks. Ignore drift on /data of the two
-  # generated Secrets; first install still creates them with random values,
-  # subsequent syncs leave them untouched.
+  # lookup-based Postgres password preservation does not work: every sync would
+  # rotate POSTGRES_PASSWORD. Ignore drift on /data of the generated Secret;
+  # first install still creates it with a random value. The app secrets come
+  # from Scaleway through an ExternalSecret and need no such workaround.
   ignoreDifferences:
     - group: ""
       kind: Secret
       name: bnf-demo-prod-postgres
-      jsonPointers:
-        - /data
-    - group: ""
-      kind: Secret
-      name: bnf-demo-prod-app
       jsonPointers:
         - /data
 
