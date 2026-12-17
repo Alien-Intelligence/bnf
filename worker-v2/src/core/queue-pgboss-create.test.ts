@@ -114,6 +114,39 @@ describe("creating a queue while another session holds pgboss.job", { skip: !PG_
     });
   });
 
+  test("work on another queue's partition does not hold up the create", async () => {
+    await inNewDatabase(async (url) => {
+      const queue = new PgBossQueue(pgPoolConfig(url), RETRYING);
+      await queue.start();
+      const busy = freshName("busy");
+      queue.declare(busy, {});
+      await queue.send(busy, {});
+      // What an index build or a vacuum takes on a partition: the parent stays free.
+      const holder = new Client({ connectionString: url });
+      await holder.connect();
+      try {
+        const { rows } = await holder.query<{ partition_name: string }>(
+          "SELECT partition_name FROM pgboss.queue WHERE name = $1",
+          [busy],
+        );
+        const partition = rows[0]?.partition_name;
+        assert.ok(partition);
+        await holder.query("BEGIN");
+        await holder.query(`LOCK TABLE pgboss.${holder.escapeIdentifier(partition)} IN SHARE UPDATE EXCLUSIVE MODE`);
+        const name = freshName("free");
+        queue.declare(name, {});
+        const sent = settledAfter(queue.send(name, {}));
+        await sleep(HOLD_SHORT_MS);
+        assert.equal(sent.done(), true, "the create waited for a lock on another queue's partition");
+        assert.equal((await sent.result).status, "fulfilled");
+      } finally {
+        await holder.query("ROLLBACK").catch(() => undefined);
+        await holder.end();
+        await queue.stop();
+      }
+    });
+  });
+
   test("a holder that outlasts several lock_timeouts only delays the create", async () => {
     await inNewDatabase(async (url) => {
       const queue = new PgBossQueue(pgPoolConfig(url), RETRYING);

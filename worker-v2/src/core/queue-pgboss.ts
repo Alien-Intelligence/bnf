@@ -244,7 +244,10 @@ async function createQueueLocked(
     try {
       await client.query("BEGIN");
       await client.query("SELECT set_config('lock_timeout', $1, true)", [`${timings.createLockTimeoutMs}ms`]);
-      await client.query(`LOCK TABLE ${job} IN ACCESS EXCLUSIVE MODE`);
+      // ONLY the parent: every session that builds the partition list opens the parent
+      // first, so this excludes them all, while work on existing queues' partitions
+      // (an index build, a vacuum) neither delays the create nor is delayed by it.
+      await client.query(`LOCK TABLE ONLY ${job} IN ACCESS EXCLUSIVE MODE`);
       // Another worker (an older one without the advisory lock) may have created it meanwhile.
       if ((await queuePartition(client, name)) === null) {
         await client.query(`SELECT ${client.escapeIdentifier(PGBOSS_SCHEMA)}.create_queue($1, $2::json)`, [name, args]);
