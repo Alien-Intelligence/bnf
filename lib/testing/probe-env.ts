@@ -13,9 +13,16 @@ export async function closedPort(): Promise<number> {
 }
 
 /** A TCP server that accepts connections and never writes a byte: a hung database. */
-export async function silentServer(): Promise<{ port: number; close: () => Promise<void> }> {
+export async function silentServer(): Promise<{
+  port: number
+  /** Connections accepted so far. */
+  accepted: () => number
+  close: () => Promise<void>
+}> {
   const sockets = new Set<net.Socket>()
+  let acceptedCount = 0
   const server = net.createServer((socket) => {
+    acceptedCount += 1
     sockets.add(socket)
     socket.on("close", () => sockets.delete(socket))
     socket.on("error", () => undefined)
@@ -24,6 +31,7 @@ export async function silentServer(): Promise<{ port: number; close: () => Promi
   const { port } = server.address() as net.AddressInfo
   return {
     port,
+    accepted: () => acceptedCount,
     close: async () => {
       for (const socket of sockets) socket.destroy()
       await new Promise<void>((resolve) => server.close(() => resolve()))

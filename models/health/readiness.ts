@@ -74,6 +74,13 @@ function raceTimeout(settled: Promise<boolean>, timeoutMs: number): Promise<bool
 }
 
 export const ReadinessService = {
+  /** Connections the readiness pool currently holds (total, idle, waiting). */
+  poolState(): { total: number; idle: number; waiting: number } {
+    return pool === null
+      ? { total: 0, idle: 0, waiting: 0 }
+      : { total: pool.totalCount, idle: pool.idleCount, waiting: pool.waitingCount }
+  },
+
   /**
    * `ready` when the ping succeeds within `timeoutMs`; `unavailable` when it
    * fails or is still pending at the bound. Never throws.
