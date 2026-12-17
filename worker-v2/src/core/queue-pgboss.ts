@@ -41,7 +41,7 @@ const GRACEFUL_STOP_TIMEOUT_MS = 110_000;
 /** pg-boss's schema: its default, as PgBoss is constructed without `schema`. */
 export const PGBOSS_SCHEMA = "pgboss";
 
-/** The fetch-order index of a pg-boss queue partition (see ensureFetchOrderIndex). */
+/** The fetch-order index of a pg-boss queue partition (see createQueueWithIndex). */
 export function fetchOrderIndexName(partition: string): string {
   return `${partition}_fetch`;
 }
@@ -65,9 +65,18 @@ const MAX_IDENTIFIER_LENGTH = 63;
  */
 const FETCH_ORDER_INDEX_BUILD_TIMEOUT_MS = 15 * 60_000;
 
-/** The session advisory lock every fetch-order index build takes. */
-const INDEX_BUILD_LOCK_KEY = `${PGBOSS_SCHEMA}.fetch_order_index`;
-const INDEX_BUILD_LOCK_POLL_MS = 250;
+/** The session advisory lock a worker holds while it creates a queue and its index. */
+const QUEUE_SETUP_LOCK_KEY = `${PGBOSS_SCHEMA}.queue_setup`;
+const QUEUE_SETUP_LOCK_POLL_MS = 250;
+
+/** The partition table of a queue, or null when the queue does not exist. */
+async function queuePartition(client: Client, queue: string): Promise<string | null> {
+  const { rows } = await client.query<{ partition_name: string }>(
+    `SELECT partition_name FROM ${PGBOSS_SCHEMA}.queue WHERE name = $1`,
+    [queue],
+  );
+  return rows[0]?.partition_name ?? null;
+}
 
 async function indexState(client: Client, index: string): Promise<"absent" | "invalid" | "valid"> {
   const { rows } = await client.query<{ valid: boolean }>(
@@ -84,23 +93,44 @@ async function indexState(client: Client, index: string): Promise<"absent" | "in
 }
 
 /**
- * Take the build lock by trying, never by waiting in Postgres: a statement
+ * Take the setup lock by trying, never by waiting in Postgres: a statement
  * blocked on the lock holds a snapshot, and the CREATE INDEX CONCURRENTLY of the
  * worker that has the lock waits for every older snapshot to end, so the two
- * would deadlock. Bounded by one build's own ceiling.
+ * would deadlock. Bounded by one index build's own ceiling.
  */
-async function lockIndexBuilds(client: Client): Promise<void> {
+async function lockQueueSetup(client: Client): Promise<void> {
   const deadline = Date.now() + FETCH_ORDER_INDEX_BUILD_TIMEOUT_MS;
   for (;;) {
     const { rows } = await client.query<{ locked: boolean }>("SELECT pg_try_advisory_lock(hashtext($1)) AS locked", [
-      INDEX_BUILD_LOCK_KEY,
+      QUEUE_SETUP_LOCK_KEY,
     ]);
     if (rows[0]?.locked === true) return;
     if (Date.now() >= deadline) {
-      throw new Error(`PgBossQueue: another worker held the index build lock for ${FETCH_ORDER_INDEX_BUILD_TIMEOUT_MS} ms`);
+      throw new Error(`PgBossQueue: another worker held the queue setup lock for ${FETCH_ORDER_INDEX_BUILD_TIMEOUT_MS} ms`);
     }
-    await delay(INDEX_BUILD_LOCK_POLL_MS);
+    await delay(QUEUE_SETUP_LOCK_POLL_MS);
   }
+}
+
+/** Build the fetch-order index of an existing queue unless it is there and valid. Needs the setup lock. */
+async function buildFetchOrderIndex(client: Client, queue: string): Promise<void> {
+  const table = await queuePartition(client, queue);
+  if (table === null) throw new Error(`PgBossQueue: queue ${queue} has no pg-boss partition`);
+  const index = fetchOrderIndexName(table);
+  if (index.length > MAX_IDENTIFIER_LENGTH) {
+    throw new Error(`PgBossQueue: index name ${index} is over ${MAX_IDENTIFIER_LENGTH} characters`);
+  }
+  const state = await indexState(client, index);
+  if (state === "valid") return;
+  const schema = client.escapeIdentifier(PGBOSS_SCHEMA);
+  if (state === "invalid") {
+    await client.query(`DROP INDEX CONCURRENTLY ${schema}.${client.escapeIdentifier(index)}`);
+  }
+  await client.query(
+    `CREATE INDEX CONCURRENTLY ${client.escapeIdentifier(index)}
+     ON ${schema}.${client.escapeIdentifier(table)} (${FETCH_ORDER_COLUMNS})
+     WHERE state < ${client.escapeLiteral(FETCHABLE_BELOW_STATE)}`,
+  );
 }
 
 /** The policy a caller declares, with the transport's chosen defaults filled in. */
@@ -232,14 +262,7 @@ export class PgBossQueue implements QueueClient {
       expireInSeconds: p.expireInSeconds,
     };
     if (!this.created.has(name)) {
-      // create_queue is ON CONFLICT DO NOTHING; only a create that loses a
-      // race to another creator can still say "exists". Anything else throws.
-      await this.b()
-        .createQueue(name, queueOpts)
-        .catch((e: unknown) => {
-          if (!isAlreadyExists(e)) throw e;
-        });
-      await this.ensureFetchOrderIndex(name);
+      await this.createQueueWithIndex(name, queueOpts);
       this.created.add(name);
     }
     // A failed policy write throws: the queue is not recorded as applied, so
@@ -250,7 +273,8 @@ export class PgBossQueue implements QueueClient {
   }
 
   /**
-   * The index pg-boss v10's fetch needs and does not create. Its fetch orders a
+   * Create the queue if absent, with the index pg-boss v10's fetch needs and does
+   * not create. Its fetch orders a
    * queue by `priority desc, created_on, id` (plans.js fetchNextJob), but its
    * partition indexes cover (name, start_after) only, so every fetch sorted the
    * whole backlog: 1.6 s and ~1 GB read per call at 3M queued jobs, which starved
@@ -261,43 +285,34 @@ export class PgBossQueue implements QueueClient {
    * cannot run in a transaction (no SET LOCAL), the pool's statement_timeout
    * would cut a large build, and a session SET on a pooled connection would
    * outlive this call. An INVALID index (a build that failed earlier) is dropped
-   * and rebuilt. One session advisory lock for every fetch-order build lets one
-   * worker build at a time: the others then find the index valid.
+   * and rebuilt.
+   *
+   * The whole step runs under one advisory lock, taken by every worker for every
+   * queue. Two pg-boss `create_queue` calls at once can deadlock: each inserts
+   * into `queue`, then needs a stronger lock on that table for its partition's
+   * foreign key. The same goes for two concurrent index builds. A queue that is
+   * already complete, the normal start, takes no lock.
    */
-  private async ensureFetchOrderIndex(queue: string): Promise<void> {
+  private async createQueueWithIndex(name: string, options: PgBoss.Queue): Promise<void> {
     const client = new Client({ ...this.poolConfig, statement_timeout: FETCH_ORDER_INDEX_BUILD_TIMEOUT_MS });
     await client.connect();
     try {
-      const partition = await client.query<{ partition_name: string }>(
-        `SELECT partition_name FROM ${PGBOSS_SCHEMA}.queue WHERE name = $1`,
-        [queue],
-      );
-      const row = partition.rows[0];
-      if (partition.rows.length !== 1 || row === undefined) {
-        throw new Error(`PgBossQueue: queue ${queue} has no pg-boss partition`);
-      }
-      const table = row.partition_name;
-      const index = fetchOrderIndexName(table);
-      if (index.length > MAX_IDENTIFIER_LENGTH) {
-        throw new Error(`PgBossQueue: index name ${index} is over ${MAX_IDENTIFIER_LENGTH} characters`);
-      }
-      if ((await indexState(client, index)) === "valid") return;
+      const before = await queuePartition(client, name);
+      if (before !== null && (await indexState(client, fetchOrderIndexName(before))) === "valid") return;
 
-      const schema = client.escapeIdentifier(PGBOSS_SCHEMA);
-      await lockIndexBuilds(client);
+      await lockQueueSetup(client);
       try {
-        const state = await indexState(client, index);
-        if (state === "valid") return;
-        if (state === "invalid") {
-          await client.query(`DROP INDEX CONCURRENTLY ${schema}.${client.escapeIdentifier(index)}`);
+        if ((await queuePartition(client, name)) === null) {
+          // A worker older than this lock can still win the create: the queue then exists.
+          await this.b()
+            .createQueue(name, options)
+            .catch((e: unknown) => {
+              if (!isAlreadyExists(e)) throw e;
+            });
         }
-        await client.query(
-          `CREATE INDEX CONCURRENTLY ${client.escapeIdentifier(index)}
-           ON ${schema}.${client.escapeIdentifier(table)} (${FETCH_ORDER_COLUMNS})
-           WHERE state < ${client.escapeLiteral(FETCHABLE_BELOW_STATE)}`,
-        );
+        await buildFetchOrderIndex(client, name);
       } finally {
-        await client.query("SELECT pg_advisory_unlock(hashtext($1))", [INDEX_BUILD_LOCK_KEY]);
+        await client.query("SELECT pg_advisory_unlock(hashtext($1))", [QUEUE_SETUP_LOCK_KEY]);
       }
     } finally {
       await client.end();

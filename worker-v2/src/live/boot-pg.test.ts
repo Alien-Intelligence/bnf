@@ -51,6 +51,26 @@ describe("two workers booting at once on a new database", { skip: !PG_URL }, () 
     await admin?.end();
   });
 
+  test("workers creating different queues at once do not deadlock", async () => {
+    assert.ok(PG_URL);
+    const workers = Array.from({ length: 4 }, () => new PgBossQueue(pgPoolConfig(PG_URL)));
+    try {
+      await Promise.all(workers.map((w) => w.start()));
+      const made = await Promise.allSettled(
+        workers.map(async (w) => {
+          for (let i = 0; i < 10; i++) {
+            const name = `zz.boot.${randomBytes(6).toString("hex")}`;
+            w.declare(name, {});
+            await w.send(name, {});
+          }
+        }),
+      );
+      assert.deepEqual(made.map((m) => (m.status === "rejected" ? String(m.reason) : "ok")), ["ok", "ok", "ok", "ok"]);
+    } finally {
+      await Promise.all(workers.map((w) => w.stop()));
+    }
+  });
+
   for (let round = 1; round <= ROUNDS; round++) {
     test(`both finish, every fetch-order index is built once and valid (${round})`, async () => {
       assert.ok(admin && PG_URL);
