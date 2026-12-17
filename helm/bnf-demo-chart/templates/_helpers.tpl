@@ -285,3 +285,28 @@ DATABASE_URL built in database-externalsecret.yaml points sslrootcert here.
 {{- define "bnf-demo.databaseCaDir" -}}
 /etc/bnf-database
 {{- end -}}
+
+{{/*
+The readiness route's database-ping bound in ms (app env READINESS_DB_TIMEOUT_MS).
+A whole number in 1..10000 — the app refuses to boot on anything else
+(READINESS_DB_TIMEOUT_MS_CEILING in lib/env.ts) — given as a YAML number or a
+string holding one (`--set-string`), so a fractional 2000.5 fails the render
+instead of crash-looping the pod, and it must stay below the readiness probe's
+own timeout or kubelet gives up before the route can answer 503.
+Returned as the integer's text.
+*/}}
+{{- define "bnf-demo.readinessDbTimeoutMs" -}}
+{{- $what := "a whole number of milliseconds in 1..10000" -}}
+{{- $raw := required "config.readinessDbTimeoutMs is required" .Values.config.readinessDbTimeoutMs -}}
+{{- if not (or (kindIs "int" $raw) (kindIs "int64" $raw) (kindIs "float64" $raw) (and (kindIs "string" $raw) (regexMatch "^[0-9]+(\\.[0-9]+)?$" (trim $raw)))) -}}
+{{- fail (printf "config.readinessDbTimeoutMs must be %s (got %q)" $what (toString $raw)) -}}
+{{- end -}}
+{{- $ms := float64 (toString $raw | trim) -}}
+{{- if or (lt $ms 1.0) (gt $ms 10000.0) (ne $ms (floor $ms)) -}}
+{{- fail (printf "config.readinessDbTimeoutMs must be %s (got %v)" $what $ms) -}}
+{{- end -}}
+{{- if ge (int64 $ms) (mul (int64 .Values.readinessProbe.timeoutSeconds) 1000) -}}
+{{- fail "config.readinessDbTimeoutMs must be below readinessProbe.timeoutSeconds * 1000" -}}
+{{- end -}}
+{{- int64 $ms -}}
+{{- end -}}
