@@ -165,7 +165,7 @@ npm run lint         # 0 errors
 # The chart's own checks (the BnF rate margin, required values) run in
 # `helm template`, NOT in `helm lint` — lint logs a template `fail` at INFO and
 # still exits 0.
-helm template t helm/bnf-demo-chart > /dev/null
+helm template t helm/bnf-demo-chart -f helm/bnf-demo-chart/values-prod.yaml > /dev/null
 ```
 
 ### 2. Versions (never bump by hand)
@@ -278,6 +278,7 @@ to the Scaleway registry).
 
 ```bash
 helm upgrade --install bnf-demo-prod helm/bnf-demo-chart \
+  -f helm/bnf-demo-chart/values-prod.yaml \
   --kube-context platform-prod \
   --namespace bnf --create-namespace \
   --timeout 4m

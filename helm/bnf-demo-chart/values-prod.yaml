@@ -1,0 +1,4 @@
+# Production environment values, layered over values.yaml (-f values-prod.yaml).
+config:
+  billing:
+    platformApiUrl: https://api.alien.club

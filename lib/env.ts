@@ -6,6 +6,49 @@ import { z } from "zod"
 // ---------------------------------------------------------------------------
 
 /**
+ * Upper bound on BNF_BILLING.requestTimeoutMs: a platform call that has not
+ * answered in two minutes will not answer, and the monthly push must fail
+ * visibly instead of hanging the job (CLAUDE_ERROR_PATTERNS §14).
+ */
+export const BNF_BILLING_REQUEST_TIMEOUT_MS_CEILING = 120_000
+
+/** The JSON in BNF_BILLING: every key required, nothing else accepted. */
+const bnfBillingSchema = z.strictObject({
+  pushEnabled: z.boolean(),
+  platformApiUrl: z
+    .string()
+    .url()
+    .refine((u) => u.startsWith("https://"), { message: "must be an https:// URL" }),
+  pushStartHourUtc: z.number().int().min(0).max(23),
+  requestTimeoutMs: z.number().int().positive().max(BNF_BILLING_REQUEST_TIMEOUT_MS_CEILING),
+})
+
+export type BnfBillingEnv = z.infer<typeof bnfBillingSchema>
+
+/**
+ * BNF_BILLING arrives as one JSON string. Every problem is reported on a path
+ * under BNF_BILLING, naming the offending key; the raw value is never echoed.
+ */
+const bnfBillingEnvSchema = z.string().transform((raw, ctx): BnfBillingEnv => {
+  let json: unknown
+  try {
+    json = JSON.parse(raw)
+  } catch {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "BNF_BILLING is not valid JSON" })
+    return z.NEVER
+  }
+  const parsed = bnfBillingSchema.safeParse(json)
+  if (!parsed.success) {
+    for (const issue of parsed.error.issues) {
+      const key = issue.path.length > 0 ? issue.path.join(".") : "(root)"
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `BNF_BILLING.${key}: ${issue.message}` })
+    }
+    return z.NEVER
+  }
+  return parsed.data
+})
+
+/**
  * The boot env schema. Exported for lib/env.test.ts ONLY — the app reads the
  * parsed `env` below, never this schema.
  */
@@ -88,6 +131,13 @@ export const bootEnvSchema = z.object({
   // server throws at boot rather than silently defaulting (CLAUDE_ERROR_PATTERNS
   // §10). Ignored under the default `anthropic` provider.
   OPENROUTER_API_KEY: z.string().min(1).optional(),
+  // Monthly usage push to the Alien platform (WP16). One strict JSON object,
+  // every key required, no defaults — see bnfBillingSchema.
+  BNF_BILLING: bnfBillingEnvSchema,
+  // Platform API token the monthly push authenticates with. OPTIONAL at the
+  // schema level, REQUIRED when BNF_BILLING.pushEnabled (superRefine below).
+  // Never logged, never defaulted (CLAUDE_ERROR_PATTERNS §10).
+  PLATFORM_USAGE_REPORT_TOKEN: z.string().optional(),
 })
   .superRefine((cfg, ctx) => {
     // SSO is all or nothing: the four AUTHENTIK_* together, or none of them.
@@ -119,6 +169,16 @@ export const bootEnvSchema = z.object({
         message:
           "OPENROUTER_API_KEY is required when AGENT_PROVIDER=openrouter " +
           "(set it in .env.local, sk-or-…).",
+      })
+    }
+    // The push authenticates with the token: push on and no token must refuse
+    // to boot, push off needs none (an env without the token keeps its
+    // ExternalSecret Ready).
+    if (cfg.BNF_BILLING.pushEnabled && (cfg.PLATFORM_USAGE_REPORT_TOKEN ?? "").trim() === "") {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["PLATFORM_USAGE_REPORT_TOKEN"],
+        message: "PLATFORM_USAGE_REPORT_TOKEN is required when BNF_BILLING.pushEnabled is true",
       })
     }
     // The broker path resolves Gallica documents from their manifest, which

@@ -18,6 +18,8 @@ data:
   # fails the render (bnf-demo.bnfRateShare). The wait budget is per call and
   # is not divided; the app bounds it at boot (lib/env.ts).
   BNF_MCP_RATES: {{ include "bnf-demo.bnfMcpRatesJson" . | quote }}
+  # Monthly usage push configuration (lib/env.ts BNF_BILLING, strict JSON).
+  BNF_BILLING: {{ include "bnf-demo.billingJson" . | quote }}
   DATACLUSTER_MCP_URL: {{ .Values.config.dataclusterMcpUrl | quote }}
   OTEL_SERVICE_NAME: {{ .Values.config.otelServiceName | quote }}
   # BnF partner API host (lib/bnf/direct.ts). Required by the app's boot schema;

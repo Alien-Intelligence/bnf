@@ -285,3 +285,37 @@ DATABASE_URL built in database-externalsecret.yaml points sslrootcert here.
 {{- define "bnf-demo.databaseCaDir" -}}
 /etc/bnf-database
 {{- end -}}
+
+{{/*
+The app's BNF_BILLING: one JSON object from config.billing, every key required
+(lib/env.ts parses it strictly at boot). `required` cannot be used here: it
+treats the boolean false as empty, and pushEnabled=false is a legitimate value.
+A missing key fails the render naming it; types and ranges are checked here too
+so a bad value fails `helm template` instead of crash-looping the pod.
+*/}}
+{{- define "bnf-demo.billingJson" -}}
+{{- $cfg := .Values.config.billing | default dict -}}
+{{- range $key := list "pushEnabled" "platformApiUrl" "pushStartHourUtc" "requestTimeoutMs" -}}
+{{- if not (hasKey $cfg $key) -}}
+{{- fail (printf "config.billing.%s is required" $key) -}}
+{{- end -}}
+{{- if kindIs "invalid" (get $cfg $key) -}}
+{{- fail (printf "config.billing.%s is required (got null)" $key) -}}
+{{- end -}}
+{{- end -}}
+{{- if not (kindIs "bool" $cfg.pushEnabled) -}}
+{{- fail (printf "config.billing.pushEnabled must be true or false (got %v)" $cfg.pushEnabled) -}}
+{{- end -}}
+{{- if not (and (kindIs "string" $cfg.platformApiUrl) (hasPrefix "https://" $cfg.platformApiUrl)) -}}
+{{- fail "config.billing.platformApiUrl must be an https:// URL" -}}
+{{- end -}}
+{{- $hour := float64 (include "bnf-demo.numberValue" (dict "value" $cfg.pushStartHourUtc "name" "config.billing.pushStartHourUtc" "what" "a whole number in 0..23")) -}}
+{{- if or (lt $hour 0.0) (gt $hour 23.0) (ne $hour (floor $hour)) -}}
+{{- fail (printf "config.billing.pushStartHourUtc must be a whole number in 0..23 (got %v)" $hour) -}}
+{{- end -}}
+{{- $timeout := float64 (include "bnf-demo.numberValue" (dict "value" $cfg.requestTimeoutMs "name" "config.billing.requestTimeoutMs" "what" "a whole number of milliseconds in 1..120000")) -}}
+{{- if or (lt $timeout 1.0) (gt $timeout 120000.0) (ne $timeout (floor $timeout)) -}}
+{{- fail (printf "config.billing.requestTimeoutMs must be a whole number of milliseconds in 1..120000 (got %v)" $timeout) -}}
+{{- end -}}
+{{- dict "pushEnabled" $cfg.pushEnabled "platformApiUrl" $cfg.platformApiUrl "pushStartHourUtc" (int64 $hour) "requestTimeoutMs" (int64 $timeout) | toJson -}}
+{{- end -}}

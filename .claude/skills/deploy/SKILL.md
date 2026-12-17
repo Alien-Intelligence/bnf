@@ -122,6 +122,7 @@ still apply).
 
 ```bash
 helm upgrade --install bnf-demo-prod helm/bnf-demo-chart \
+  -f helm/bnf-demo-chart/values-prod.yaml \
   --kube-context platform-prod \
   --namespace bnf --create-namespace \
   --timeout 4m
