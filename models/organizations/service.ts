@@ -46,19 +46,28 @@ function isFeatureName(feature: string): feature is OrganizationFeatureName {
   return FEATURE_NAMES.has(feature)
 }
 
-function isUniqueViolation(error: unknown): error is Prisma.PrismaClientKnownRequestError {
+function isUniqueViolation(error: unknown): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002"
 }
 
 /**
- * Whether a unique violation hit the given column. The driver adapter reports
- * the violated constraint's columns in `meta.driverAdapterError.cause.constraint.fields`.
+ * Which unique value of `input` is now held by another row, as a typed error.
+ * Public API only: the driver's error shape is not relied on, the table is asked.
+ * The slug is checked first: it is the identifier the admin types, so when both
+ * values are taken the slug is the one to change first. When neither lookup finds
+ * a row (the other row was deleted since), the original error is returned: never guess.
  */
-function violatesColumn(error: Prisma.PrismaClientKnownRequestError, column: string): boolean {
-  const adapterError = (error.meta as { driverAdapterError?: { cause?: { constraint?: { fields?: unknown } } } } | undefined)
-    ?.driverAdapterError
-  const fields = adapterError?.cause?.constraint?.fields
-  return Array.isArray(fields) && fields.includes(column)
+async function conflictFor(input: CreateOrganizationInput, original: unknown): Promise<unknown> {
+  const bySlug = await prisma.organization.findUnique({ where: { slug: input.slug }, select: { id: true } })
+  if (bySlug) return new OrganizationSlugTakenError(input.slug)
+  if (input.platformOrgId !== null) {
+    const byPlatformOrg = await prisma.organization.findUnique({
+      where: { platformOrgId: input.platformOrgId },
+      select: { id: true },
+    })
+    if (byPlatformOrg) return new OrganizationPlatformOrgTakenError(input.platformOrgId)
+  }
+  return original
 }
 
 export class OrganizationService {
@@ -71,12 +80,7 @@ export class OrganizationService {
     try {
       return await prisma.organization.create({ data: input })
     } catch (error) {
-      if (isUniqueViolation(error)) {
-        if (input.platformOrgId !== null && violatesColumn(error, "platform_org_id")) {
-          throw new OrganizationPlatformOrgTakenError(input.platformOrgId)
-        }
-        throw new OrganizationSlugTakenError(input.slug)
-      }
+      if (isUniqueViolation(error)) throw await conflictFor(input, error)
       throw error
     }
   }

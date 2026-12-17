@@ -289,3 +289,21 @@ test("many orgs without a platform org coexist (unique ignores NULL), and a take
     OrganizationSlugTakenError,
   )
 })
+
+test("when the slug AND the platform org id are both taken, the slug error wins", async () => {
+  // Postgres reports whichever unique index it hits first, which is not a contract.
+  // The service answers from its own lookups, slug first: the slug is the identifier
+  // the admin types, so it is the one to change before the platform org is reported.
+  const bySlug = await freshOrg({ plan: ORGANIZATION_PLAN.PILOT })
+  const byPlatformOrg = await freshOrg({ plan: ORGANIZATION_PLAN.PILOT, platformOrgId: platformOrgId() })
+  await assert.rejects(
+    OrganizationService.create(
+      orgInput({
+        plan: ORGANIZATION_PLAN.PILOT,
+        slug: bySlug.slug,
+        platformOrgId: byPlatformOrg.platformOrgId,
+      }),
+    ),
+    OrganizationSlugTakenError,
+  )
+})
