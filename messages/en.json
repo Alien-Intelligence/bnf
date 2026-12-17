@@ -1225,6 +1225,44 @@
       "done": "Group “{name}” deleted"
     }
   },
+  "docs": {
+    "title": "Documentation",
+    "subtitle": "How to build a corpus from the BnF, ingest it, then question it with cited sources.",
+    "nav": {
+      "label": "Documentation pages",
+      "signIn": "Sign in"
+    },
+    "pages": {
+      "getting-started": {
+        "title": "Getting started",
+        "summary": "Projects, corpus, notes: what to know before you begin."
+      },
+      "three-steps": {
+        "title": "The three steps",
+        "summary": "Constituer, Ingérer, Rechercher: what each step does."
+      },
+      "inventaire": {
+        "title": "Building an inventory",
+        "summary": "Find and describe everything the collections hold on a subject."
+      },
+      "synthese-sourcee": {
+        "title": "Writing a sourced synthesis",
+        "summary": "Answer a historical question with a source behind every claim."
+      },
+      "press": {
+        "title": "Working with the press",
+        "summary": "Build a corpus of periodical issues, not titles."
+      },
+      "quotas-and-plans": {
+        "title": "Quotas and plans",
+        "summary": "Trial, pilot, paid: what is counted and what happens at the limit."
+      },
+      "sharing": {
+        "title": "Sharing a project",
+        "summary": "Give access to a person, a group or an organisation."
+      }
+    }
+  },
   "brand": {
     "alien": "Alien Intelligence",
     "bnf": "BnF — National Library of France",

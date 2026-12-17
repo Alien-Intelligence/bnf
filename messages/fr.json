@@ -1225,6 +1225,44 @@
       "done": "Groupe « {name} » supprimé"
     }
   },
+  "docs": {
+    "title": "Documentation",
+    "subtitle": "Comment constituer un corpus de la BnF, l'ingérer, puis l'interroger avec des sources citées.",
+    "nav": {
+      "label": "Pages de documentation",
+      "signIn": "Se connecter"
+    },
+    "pages": {
+      "getting-started": {
+        "title": "Prendre en main",
+        "summary": "Projets, corpus, notes : ce qu'il faut savoir avant de commencer."
+      },
+      "three-steps": {
+        "title": "Les trois étapes",
+        "summary": "Constituer, Ingérer, Rechercher : ce que fait chaque étape."
+      },
+      "inventaire": {
+        "title": "Dresser un inventaire",
+        "summary": "Retrouver et décrire tout ce que les collections contiennent sur un sujet."
+      },
+      "synthese-sourcee": {
+        "title": "Rédiger une synthèse sourcée",
+        "summary": "Répondre à une question historique avec une source par affirmation."
+      },
+      "press": {
+        "title": "Travailler sur la presse",
+        "summary": "Constituer un corpus de numéros de périodiques, et non de titres."
+      },
+      "quotas-and-plans": {
+        "title": "Quotas et formules",
+        "summary": "Essai, pilote, payante : ce qui est compté et ce qui se passe au plafond."
+      },
+      "sharing": {
+        "title": "Partager un projet",
+        "summary": "Donner accès à une personne, un groupe ou une organisation."
+      }
+    }
+  },
   "brand": {
     "alien": "Alien Intelligence",
     "bnf": "BnF — Bibliothèque nationale de France",
