@@ -41,7 +41,7 @@ import { isAllowedUpstream } from "./config.js";
 import { config, partnerApiHost } from "./env.js";
 import { truncatedBodyError } from "./body.js";
 import { CallLog } from "./calls.js";
-import { logShed, logUpstreamError, type UpstreamOutcome } from "./logger.js";
+import { logEvent, logShed, logUpstreamError, type UpstreamOutcome } from "./logger.js";
 import { BUCKET_NAMES, createBuckets, planFor, type BucketName } from "./plan.js";
 import { acquireAll, BucketShedError, retryAfterToEpochMs } from "./rate.js";
 import { getAuthHeader, invalidateToken } from "./token.js";
@@ -79,6 +79,16 @@ function send(
 function shedRetryAfterSeconds(neededMs: number): string {
   return String(Math.max(1, Math.ceil(neededMs / 1000)));
 }
+
+/**
+ * Bodies of the 5xx the broker generates itself. Fixed strings on purpose: an
+ * error message can echo the target URL (userinfo, a token in the query) or a
+ * credential, and the caller must never get it back. The cause stays in the
+ * log line (`error_kind` only).
+ */
+const UPSTREAM_UNAVAILABLE_BODY = "upstream_unavailable";
+const UPSTREAM_BODY_TRUNCATED_BODY = "upstream_body_truncated";
+const BROKER_ERROR_BODY = "broker_error";
 
 /** The OAuth token could not be obtained — nothing was sent upstream. */
 class TokenError extends Error {}
@@ -260,7 +270,7 @@ async function handleFetch(req: IncomingMessage, res: ServerResponse): Promise<v
     const { outcome, errorKind } = classifyTransportError(e);
     log(502, "upstream_error", waitMs, fetchFailedMs, null);
     logUpstreamError({ outcome, upstream_status: 0, bucket: plan.label, upstream_host: target.host, latency_ms: fetchFailedMs, retried: reminted, error_kind: errorKind });
-    return send(res, 502, "text/plain", `upstream/token error: ${e instanceof Error ? e.message : String(e)}`);
+    return send(res, 502, "text/plain", UPSTREAM_UNAVAILABLE_BODY);
   }
   const fetchMs = Date.now() - tFetchStart;
 
@@ -309,10 +319,10 @@ async function handleFetch(req: IncomingMessage, res: ServerResponse): Promise<v
     upstream.headers.get("content-length"),
     upstream.headers.get("content-encoding"),
   );
-  if (truncated) {
+  if (truncated !== null) {
     log(502, "truncated_upstream", waitMs, fetchMs, retryAfter);
     upstreamError("truncated_body");
-    return send(res, 502, "text/plain", truncated);
+    return send(res, 502, "text/plain", UPSTREAM_BODY_TRUNCATED_BODY);
   }
   if (upstream.status < 200 || upstream.status >= 300) upstreamError("http_status");
   const ct = upstream.headers.get("content-type") ?? "application/octet-stream";
@@ -339,7 +349,8 @@ const server = createServer((req, res) => {
   }
   if (req.method === "POST" && req.url === "/fetch") {
     handleFetch(req, res).catch((e: unknown) => {
-      send(res, 500, "text/plain", `broker error: ${e instanceof Error ? e.message : String(e)}`);
+      logEvent("error", "broker_error", { error_kind: e instanceof Error ? e.name : "unknown" });
+      send(res, 500, "text/plain", BROKER_ERROR_BODY);
     });
     return;
   }

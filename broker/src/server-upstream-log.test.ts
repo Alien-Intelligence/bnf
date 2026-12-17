@@ -4,12 +4,12 @@
  * process, upstream replaced by an undici MockAgent). The 429 test is last: it
  * freezes the `external` bucket, so the shed test follows it.
  */
-import { after, before, beforeEach, test } from "node:test";
+import { after, before, beforeEach, mock as testMock, test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer as createProbe } from "node:net";
 import type { Server } from "node:http";
 
-import { MockAgent, setGlobalDispatcher } from "undici";
+import { MockAgent, Response as UndiciResponse, setGlobalDispatcher } from "undici";
 
 const UPSTREAM_ORIGIN = "https://gallica.bnf.fr";
 const SECRET_QUERY = "ark=secret-identifier&token=abc123";
@@ -137,6 +137,49 @@ test("a network error emits one line with its distinct outcome", async () => {
   assert.equal(line.outcome, "network_error");
   assert.equal(line.upstream_status, 0);
   assert.ok(!JSON.stringify(line).includes("socket hang up"), "error message is not logged");
+});
+
+const LEAKS = ["hunter2", "abc123", "secret-identifier", "xleak", "gallica.bnf.fr/"];
+
+function assertNoLeak(body: string): void {
+  for (const leak of LEAKS) assert.ok(!body.includes(leak), `response body must not contain ${leak}: ${body}`);
+}
+
+test("a network error whose message holds credentials: 502 body is fixed text", async () => {
+  mock
+    .get(UPSTREAM_ORIGIN)
+    .intercept({ path: /^\/xleak/, method: "GET" })
+    .replyWithError(new Error(`connect failed https://user:hunter2@gallica.bnf.fr/xleak?${SECRET_QUERY}`));
+  const res = await fetchViaBroker("/xleak");
+  assert.equal(res.status, 502);
+  assert.equal(await res.text(), "upstream_unavailable");
+});
+
+test("a body-read failure whose message holds credentials: 500 body is fixed text, the cause is logged by kind only", async () => {
+  // The mock cannot fail a body mid-read, so the read itself is made to throw.
+  const failRead = testMock.method(UndiciResponse.prototype, "arrayBuffer", () =>
+    Promise.reject(new Error(`read failed https://user:hunter2@gallica.bnf.fr/xleak?${SECRET_QUERY}`)),
+  );
+  try {
+    mock.get(UPSTREAM_ORIGIN).intercept({ path: /^\/xleak2/, method: "GET" }).reply(200, "body");
+    const res = await fetchViaBroker("/xleak2");
+    assert.equal(res.status, 500);
+    assert.equal(await res.text(), "broker_error");
+  } finally {
+    failRead.mock.restore();
+  }
+  assert.deepEqual(lines.map((l) => l.event), ["upstream_error", "broker_error"]);
+  assertNoLeak(JSON.stringify(lines));
+});
+
+test("a truncated upstream body: 502 body is fixed text", async () => {
+  mock
+    .get(UPSTREAM_ORIGIN)
+    .intercept({ path: /^\/xtrunc/, method: "GET" })
+    .reply(200, "short", { headers: { "content-length": "999" } });
+  const res = await fetchViaBroker("/xtrunc");
+  assert.equal(res.status, 502);
+  assert.equal(await res.text(), "upstream_body_truncated");
 });
 
 test("an upstream 429 emits exactly one line, identifiable by status", async () => {

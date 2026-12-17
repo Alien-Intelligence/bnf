@@ -100,6 +100,9 @@ test("a failed OAuth mint emits one token_error line and leaks no secret", async
   const res = await fetchViaBroker();
 
   assert.equal(res.status, 502);
+  const responseBody = await res.text();
+  assert.equal(responseBody, "upstream_unavailable");
+  for (const secret of [CLIENT_KEY, CLIENT_SECRET, BASIC, MINT_BODY_LEAK]) assert.ok(!responseBody.includes(secret), `response body must not contain ${secret}`);
   assert.equal(lines.length, 1, `expected exactly one line, got ${JSON.stringify(lines)}`);
   const line = lines[0];
   assert.ok(line);
