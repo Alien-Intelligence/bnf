@@ -61,6 +61,8 @@ before(async () => {
   })
   groupId = group.id
   await prisma.groupMember.create({ data: { groupId, userId: reader.id } })
+  // The sharer must belong to the group they share into (ProjectSharingService.share).
+  await prisma.groupMember.create({ data: { groupId, userId: owner.id } })
 })
 
 after(async () => {
@@ -269,6 +271,7 @@ test("re-sharing to a group the workspace's owner is NOT in leaves it revoked", 
     data: { name: `TEST other ${randomUUID()}`, slug: `test-other-${randomUUID()}` },
   })
   otherGroups.push(otherGroup.id)
+  await prisma.groupMember.create({ data: { groupId: otherGroup.id, userId: owner.id } })
   await ProjectSharingService.share(
     (await ProjectQueries.get(source.id))!,
     owner.id,

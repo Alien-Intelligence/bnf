@@ -723,6 +723,7 @@ async function main(): Promise<void> {
   onTeardown("e2e reader group", async () => {
     await prisma.group.deleteMany({ where: { id: group.id } })
   })
+  await GroupService.addMemberByEmail(group.id, user.email)
   const shared = await ProjectQueries.get(project.id)
   if (!shared) throw new Error(`project ${project.id} vanished mid-run`)
   await ProjectSharingService.share(shared, user.id, { groupId: group.id, access: PROJECT_ACCESS.READ })

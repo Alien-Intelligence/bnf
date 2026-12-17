@@ -47,6 +47,7 @@ before(async () => {
   })
   groupId = group.id
   await prisma.groupMember.create({ data: { groupId, userId: reader.id } })
+  await prisma.groupMember.create({ data: { groupId, userId: owner.id } })
 })
 
 after(async () => {
