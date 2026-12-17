@@ -1,6 +1,7 @@
 // OrganizationService against a real Postgres (DATABASE_URL, no default). The
-// invariants worth a real database: the CHECK that ties plan to platform_org_id,
-// the unique (org, feature) grant, and the feature names coming from the enum.
+// invariants worth a real database: the CHECKs that tie plan to platform_org_id,
+// trial_ends_at and period_anchor, the (org, feature) primary key, and the
+// feature names coming from the enum.
 import "server-only"
 
 import { test, before, after } from "node:test"
@@ -13,17 +14,24 @@ import {
   OrganizationSlugTakenError,
   UnknownOrganizationFeatureError,
 } from "@/models/organizations/service"
-import { OrganizationQueries } from "@/models/organizations/queries"
 import {
   ORGANIZATION_FEATURE,
   ORGANIZATION_PLAN,
   ORGANIZATION_STATUS,
+  type OrganizationFeatureName,
 } from "@/models/organizations/schema"
+import { OrganizationPolicy } from "@/models/organizations/policy"
+import { USER_ROLE } from "@/models/users/schema"
 import { createOrganizationSchema, type CreateOrganizationInput } from "@/models/organizations/types"
 import { createTestUser, deleteTestUser } from "@/lib/testing/fixtures"
 
+/** What an untyped caller (a request body, a hand-edited row) can still hand the service. */
+const UNKNOWN_FEATURE = "free_lunch" as OrganizationFeatureName
+
 let admin: User
 const orgIds: string[] = []
+
+const LATER = new Date("2027-06-01T00:00:00.000Z")
 
 function orgInput(overrides: Partial<CreateOrganizationInput>): CreateOrganizationInput {
   return {
@@ -60,21 +68,21 @@ after(async () => {
 
 test("a paid org without a platform org is refused by the CHECK", async () => {
   await assert.rejects(
-    OrganizationService.create(orgInput({ plan: ORGANIZATION_PLAN.PAID, platformOrgId: null })),
+    OrganizationService.create(orgInput({ plan: ORGANIZATION_PLAN.PAID, platformOrgId: null, periodAnchor: LATER })),
     violatesCheck("organization_platform_org_id_by_plan_check"),
   )
 })
 
 test("a trial org with a platform org is refused by the CHECK", async () => {
   await assert.rejects(
-    OrganizationService.create(orgInput({ plan: ORGANIZATION_PLAN.TRIAL, platformOrgId: "42" })),
+    OrganizationService.create(orgInput({ plan: ORGANIZATION_PLAN.TRIAL, platformOrgId: "42", trialEndsAt: LATER })),
     violatesCheck("organization_platform_org_id_by_plan_check"),
   )
 })
 
 test("paid with a platform org, trial without, and pilot either way are accepted", async () => {
-  const paid = await freshOrg({ plan: ORGANIZATION_PLAN.PAID, platformOrgId: "42" })
-  const trial = await freshOrg({ plan: ORGANIZATION_PLAN.TRIAL })
+  const paid = await freshOrg({ plan: ORGANIZATION_PLAN.PAID, platformOrgId: "42", periodAnchor: LATER })
+  const trial = await freshOrg({ plan: ORGANIZATION_PLAN.TRIAL, trialEndsAt: LATER })
   const pilotBare = await freshOrg({ plan: ORGANIZATION_PLAN.PILOT })
   const pilotBilled = await freshOrg({ plan: ORGANIZATION_PLAN.PILOT, platformOrgId: "43" })
   assert.equal(paid.platformOrgId, "42")
@@ -96,11 +104,11 @@ test("the database refuses a plan or a status outside the enums", async () => {
 
 test("the create schema refuses the same two plan/platform-org combinations before the database", () => {
   assert.equal(
-    createOrganizationSchema.safeParse(orgInput({ plan: ORGANIZATION_PLAN.PAID, platformOrgId: null })).success,
+    createOrganizationSchema.safeParse(orgInput({ plan: ORGANIZATION_PLAN.PAID, platformOrgId: null, periodAnchor: LATER })).success,
     false,
   )
   assert.equal(
-    createOrganizationSchema.safeParse(orgInput({ plan: ORGANIZATION_PLAN.TRIAL, platformOrgId: "42" })).success,
+    createOrganizationSchema.safeParse(orgInput({ plan: ORGANIZATION_PLAN.TRIAL, platformOrgId: "42", trialEndsAt: LATER })).success,
     false,
   )
   assert.equal(createOrganizationSchema.safeParse(orgInput({})).success, true)
@@ -118,11 +126,11 @@ test("grantFeature stores the grant with its granter; listFeatures reads it back
   const org = await freshOrg()
   const grant = await OrganizationService.grantFeature(org.id, ORGANIZATION_FEATURE.BNF_TOOLS, admin.id)
   assert.equal(grant.grantedById, admin.id)
-  const features = await OrganizationQueries.listFeatures(org.id)
+  const features = await OrganizationService.listFeatures(org.id)
   assert.deepEqual(features.map((f) => f.feature), [ORGANIZATION_FEATURE.BNF_TOOLS])
 })
 
-test("unique (orgId, feature): a second row is refused at the database, a second grant keeps the first", async () => {
+test("primary key (orgId, feature): a second row is refused at the database, a second grant keeps the first", async () => {
   const org = await freshOrg()
   const first = await OrganizationService.grantFeature(org.id, ORGANIZATION_FEATURE.PREMIUM_MODELS, admin.id)
   await assert.rejects(
@@ -132,18 +140,18 @@ test("unique (orgId, feature): a second row is refused at the database, a second
     (error: unknown) => error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002",
   )
   const again = await OrganizationService.grantFeature(org.id, ORGANIZATION_FEATURE.PREMIUM_MODELS, admin.id)
-  assert.equal(again.id, first.id)
-  assert.equal((await OrganizationQueries.listFeatures(org.id)).length, 1)
+  assert.equal(again.grantedAt.getTime(), first.grantedAt.getTime())
+  assert.equal((await OrganizationService.listFeatures(org.id)).length, 1)
 })
 
 test("feature names come from ORGANIZATION_FEATURE: an unknown one is refused, granted or revoked", async () => {
   const org = await freshOrg()
   await assert.rejects(
-    OrganizationService.grantFeature(org.id, "free_lunch", admin.id),
+    OrganizationService.grantFeature(org.id, UNKNOWN_FEATURE, admin.id),
     UnknownOrganizationFeatureError,
   )
-  await assert.rejects(OrganizationService.revokeFeature(org.id, "free_lunch"), UnknownOrganizationFeatureError)
-  assert.equal((await OrganizationQueries.listFeatures(org.id)).length, 0)
+  await assert.rejects(OrganizationService.revokeFeature(org.id, UNKNOWN_FEATURE), UnknownOrganizationFeatureError)
+  assert.equal((await OrganizationService.listFeatures(org.id)).length, 0)
 })
 
 test("revokeFeature removes the grant; revoking a feature not granted is a no-op", async () => {
@@ -151,7 +159,7 @@ test("revokeFeature removes the grant; revoking a feature not granted is a no-op
   await OrganizationService.grantFeature(org.id, ORGANIZATION_FEATURE.DATALAB_EXTRAS, admin.id)
   await OrganizationService.revokeFeature(org.id, ORGANIZATION_FEATURE.DATALAB_EXTRAS)
   await OrganizationService.revokeFeature(org.id, ORGANIZATION_FEATURE.DATALAB_EXTRAS)
-  assert.deepEqual(await OrganizationQueries.listFeatures(org.id), [])
+  assert.deepEqual(await OrganizationService.listFeatures(org.id), [])
 })
 
 test("deleting an organization cascades its feature grants", async () => {
@@ -159,4 +167,90 @@ test("deleting an organization cascades its feature grants", async () => {
   await OrganizationService.grantFeature(org.id, ORGANIZATION_FEATURE.BNF_TOOLS, admin.id)
   await prisma.organization.delete({ where: { id: org.id } })
   assert.equal(await prisma.organizationFeature.count({ where: { orgId: org.id } }), 0)
+})
+
+test("a stored feature name outside ORGANIZATION_FEATURE is a loud error on read", async () => {
+  const org = await freshOrg()
+  await OrganizationService.grantFeature(org.id, ORGANIZATION_FEATURE.BNF_TOOLS, admin.id)
+  await prisma.organizationFeature.create({
+    data: { orgId: org.id, feature: "retired_feature", grantedById: admin.id },
+  })
+  await assert.rejects(OrganizationService.listFeatures(org.id), (error: unknown) => {
+    return error instanceof UnknownOrganizationFeatureError && error.feature === "retired_feature"
+  })
+})
+
+test("a non-null platform_org_id must be a positive integer written as text: '', 'abc', '0', '007' are refused", async () => {
+  for (const bad of ["", "abc", "0", "007", "-3", "4.2", " 5"]) {
+    await assert.rejects(
+      prisma.organization.create({
+        data: { ...orgInput({ plan: ORGANIZATION_PLAN.PILOT }), platformOrgId: bad },
+      }),
+      violatesCheck("organization_platform_org_id_format_check"),
+      `platform_org_id ${JSON.stringify(bad)} must be refused`,
+    )
+  }
+  const ok = await freshOrg({ plan: ORGANIZATION_PLAN.PILOT, platformOrgId: "1234" })
+  assert.equal(ok.platformOrgId, "1234")
+})
+
+test("the create schema refuses a platform org id that is not a positive integer", () => {
+  for (const bad of ["", "abc", "0", "007", "-3"]) {
+    assert.equal(
+      createOrganizationSchema.safeParse(orgInput({ plan: ORGANIZATION_PLAN.PILOT, platformOrgId: bad })).success,
+      false,
+      `platformOrgId ${JSON.stringify(bad)} must be refused`,
+    )
+  }
+  assert.equal(
+    createOrganizationSchema.safeParse(orgInput({ plan: ORGANIZATION_PLAN.PILOT, platformOrgId: "42" })).success,
+    true,
+  )
+})
+
+test("a trial org needs trial_ends_at: refused at insert and at update by the CHECK, and by the create schema", async () => {
+  await assert.rejects(
+    OrganizationService.create(orgInput({ plan: ORGANIZATION_PLAN.TRIAL, trialEndsAt: null })),
+    violatesCheck("organization_trial_needs_end_check"),
+  )
+  const trial = await freshOrg({ plan: ORGANIZATION_PLAN.TRIAL, trialEndsAt: LATER })
+  await assert.rejects(
+    prisma.$executeRaw`UPDATE "organization" SET "trial_ends_at" = NULL WHERE "id" = ${trial.id}`,
+    violatesCheck("organization_trial_needs_end_check"),
+  )
+  assert.equal(
+    createOrganizationSchema.safeParse(orgInput({ plan: ORGANIZATION_PLAN.TRIAL, trialEndsAt: null })).success,
+    false,
+  )
+})
+
+test("a paid org needs period_anchor: refused at insert and at update by the CHECK, and by the create schema", async () => {
+  await assert.rejects(
+    OrganizationService.create(
+      orgInput({ plan: ORGANIZATION_PLAN.PAID, platformOrgId: "42", periodAnchor: null }),
+    ),
+    violatesCheck("organization_paid_needs_anchor_check"),
+  )
+  const paid = await freshOrg({ plan: ORGANIZATION_PLAN.PAID, platformOrgId: "42", periodAnchor: LATER })
+  await assert.rejects(
+    prisma.$executeRaw`UPDATE "organization" SET "period_anchor" = NULL WHERE "id" = ${paid.id}`,
+    violatesCheck("organization_paid_needs_anchor_check"),
+  )
+  assert.equal(
+    createOrganizationSchema.safeParse(
+      orgInput({ plan: ORGANIZATION_PLAN.PAID, platformOrgId: "42", periodAnchor: null }),
+    ).success,
+    false,
+  )
+})
+
+test("OrganizationPolicy.manage is true for an admin and false for every other role", () => {
+  const base = { ...admin, groupIds: [] }
+  for (const role of Object.values(USER_ROLE)) {
+    assert.equal(
+      new OrganizationPolicy({ ...base, role }).manage(),
+      role === USER_ROLE.ADMIN,
+      `role ${role}`,
+    )
+  }
 })

@@ -2,7 +2,13 @@ import "server-only"
 
 import { Prisma } from "@/lib/generated/prisma/client"
 import { prisma } from "@/lib/db"
-import { ORGANIZATION_FEATURE, type Organization, type OrganizationFeature } from "./schema"
+import {
+  ORGANIZATION_FEATURE,
+  type Organization,
+  type OrganizationFeature,
+  type OrganizationFeatureName,
+} from "./schema"
+import { OrganizationQueries } from "./queries"
 import type { CreateOrganizationInput } from "./types"
 
 /** Thrown when an organization slug is already taken. */
@@ -23,15 +29,23 @@ export class UnknownOrganizationFeatureError extends Error {
 
 const FEATURE_NAMES: ReadonlySet<string> = new Set(Object.values(ORGANIZATION_FEATURE))
 
+/** A stored organization feature whose name is known to be one of ORGANIZATION_FEATURE. */
+export type GrantedOrganizationFeature = Omit<OrganizationFeature, "feature"> & {
+  feature: OrganizationFeatureName
+}
+
+function isFeatureName(feature: string): feature is OrganizationFeatureName {
+  return FEATURE_NAMES.has(feature)
+}
+
 function isUniqueViolation(error: unknown): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002"
 }
 
 export class OrganizationService {
   /**
-   * The plan / platform-org rule is enforced by the table's CHECK, not
-   * re-implemented here: a paid org without a platform org, or a trial org with
-   * one, makes the insert throw. A taken slug is the one failure with a typed
+   * The plan rules (platform org, trial end, period anchor) are enforced by the
+   * table's CHECKs, not re-implemented here: a violating insert throws. A taken slug is the one failure with a typed
    * error, because an admin can act on it.
    */
   static async create(input: CreateOrganizationInput): Promise<Organization> {
@@ -45,15 +59,16 @@ export class OrganizationService {
 
   /**
    * Granting an already-granted feature is idempotent and keeps the original
-   * grant (who and when): the unique (orgId, feature) makes the upsert a no-op
-   * update. An unknown feature name throws before touching the database.
+   * grant (who and when): the (orgId, feature) primary key makes the upsert a
+   * no-op update. The type narrows callers; the runtime guard stays for untyped
+   * ones (request bodies), and an unknown name throws before touching the database.
    */
   static async grantFeature(
     orgId: string,
-    feature: string,
+    feature: OrganizationFeatureName,
     grantedById: string,
   ): Promise<OrganizationFeature> {
-    if (!FEATURE_NAMES.has(feature)) throw new UnknownOrganizationFeatureError(feature)
+    if (!isFeatureName(feature)) throw new UnknownOrganizationFeatureError(feature)
 
     return prisma.organizationFeature.upsert({
       where: { orgId_feature: { orgId, feature } },
@@ -63,11 +78,24 @@ export class OrganizationService {
   }
 
   /**
+   * The features granted to one organization, oldest grant first. A stored name
+   * outside ORGANIZATION_FEATURE (a retired feature, a hand-edited row) throws
+   * UnknownOrganizationFeatureError instead of being handed to callers.
+   */
+  static async listFeatures(orgId: string): Promise<GrantedOrganizationFeature[]> {
+    const rows = await OrganizationQueries.listFeatures(orgId)
+    return rows.map((row) => {
+      if (!isFeatureName(row.feature)) throw new UnknownOrganizationFeatureError(row.feature)
+      return { ...row, feature: row.feature }
+    })
+  }
+
+  /**
    * Revoking a feature that is not granted is a no-op: the caller's intent
    * ("this org does not have the feature") is satisfied either way.
    */
-  static async revokeFeature(orgId: string, feature: string): Promise<void> {
-    if (!FEATURE_NAMES.has(feature)) throw new UnknownOrganizationFeatureError(feature)
+  static async revokeFeature(orgId: string, feature: OrganizationFeatureName): Promise<void> {
+    if (!isFeatureName(feature)) throw new UnknownOrganizationFeatureError(feature)
 
     await prisma.organizationFeature.deleteMany({ where: { orgId, feature } })
   }

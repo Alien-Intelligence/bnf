@@ -17,13 +17,12 @@ CREATE TABLE "organization" (
 
 -- CreateTable
 CREATE TABLE "organization_feature" (
-    "id" TEXT NOT NULL,
     "org_id" TEXT NOT NULL,
     "feature" TEXT NOT NULL,
     "granted_by_id" TEXT NOT NULL,
     "granted_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
-    CONSTRAINT "organization_feature_pkey" PRIMARY KEY ("id")
+    CONSTRAINT "organization_feature_pkey" PRIMARY KEY ("org_id","feature")
 );
 
 -- CreateIndex
@@ -31,9 +30,6 @@ CREATE UNIQUE INDEX "organization_slug_key" ON "organization"("slug");
 
 -- CreateIndex
 CREATE INDEX "organization_feature_granted_by_id_idx" ON "organization_feature"("granted_by_id");
-
--- CreateIndex
-CREATE UNIQUE INDEX "organization_feature_org_id_feature_key" ON "organization_feature"("org_id", "feature");
 
 -- AddForeignKey
 ALTER TABLE "organization_feature" ADD CONSTRAINT "organization_feature_org_id_fkey" FOREIGN KEY ("org_id") REFERENCES "organization"("id") ON DELETE CASCADE ON UPDATE CASCADE;
@@ -49,6 +45,11 @@ ALTER TABLE "organization" ADD CONSTRAINT "organization_plan_check"
 ALTER TABLE "organization" ADD CONSTRAINT "organization_status_check"
     CHECK ("status" IN ('active', 'read_only', 'closed'));
 
+-- platform_org_id holds the web-app organization id (an integer serial) as text:
+-- a non-null value is a positive integer without leading zeros.
+ALTER TABLE "organization" ADD CONSTRAINT "organization_platform_org_id_format_check"
+    CHECK ("platform_org_id" IS NULL OR "platform_org_id" ~ '^[1-9][0-9]*$');
+
 -- A paid org is billed on the platform, so it needs a platform org; a trial org is
 -- never billed, so it must not carry one; a pilot org may or may not have one.
 ALTER TABLE "organization" ADD CONSTRAINT "organization_platform_org_id_by_plan_check"
@@ -56,3 +57,16 @@ ALTER TABLE "organization" ADD CONSTRAINT "organization_platform_org_id_by_plan_
         ("plan" <> 'paid' OR "platform_org_id" IS NOT NULL)
         AND ("plan" <> 'trial' OR "platform_org_id" IS NULL)
     );
+
+-- Lifecycle dates: a trial org has an end date, a paid org the anchor of its
+-- billing period.
+ALTER TABLE "organization" ADD CONSTRAINT "organization_trial_needs_end_check"
+    CHECK ("plan" <> 'trial' OR "trial_ends_at" IS NOT NULL);
+
+ALTER TABLE "organization" ADD CONSTRAINT "organization_paid_needs_anchor_check"
+    CHECK ("plan" <> 'paid' OR "period_anchor" IS NOT NULL);
+
+-- Rollback (Prisma has no down migrations; run by hand, then delete this
+-- migration's row from "_prisma_migrations"):
+--   DROP TABLE "organization_feature";
+--   DROP TABLE "organization";

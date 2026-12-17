@@ -12,10 +12,11 @@ export type Organization = PrismaOrganization
 export type OrganizationFeature = PrismaOrganizationFeature
 
 /**
- * What an organization is on. `trial` is never billed (no platform org), `paid`
- * is always billed (platform org required), `pilot` may be either. The same
- * rule is a CHECK on the table (migration bnf_orgs_and_features); the database
- * also refuses any plan outside this list.
+ * What an organization is on. `trial` is never billed (no platform org) and has
+ * an end date, `paid` is always billed (platform org required) and has a billing
+ * period anchor, `pilot` may be either. The same rules are CHECKs on the table
+ * (migration bnf_orgs_and_features); the database also refuses any plan outside
+ * this list.
  */
 export const ORGANIZATION_PLAN = {
   TRIAL: "trial",
@@ -37,8 +38,8 @@ export type OrganizationStatus =
  * The features an admin can grant to one organization on top of its plan.
  * Stored as a plain string validated against this list (the columns carry no
  * Postgres enum, per schema.prisma's header): adding a feature is a code change,
- * not a migration, and a granted value no longer in the list is a loud error
- * when read, not a silent no-op.
+ * not a migration, and a stored value no longer in the list is a loud error
+ * when read through OrganizationService.listFeatures, not a silent no-op.
  */
 export const ORGANIZATION_FEATURE = {
   BNF_TOOLS: "bnf_tools",

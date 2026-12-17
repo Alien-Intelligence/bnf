@@ -871,8 +871,10 @@ model BufferItem {
 // ORGANIZATIONS AND FEATURES
 // plan / status / feature are plain String (domain enums live in
 // models/organizations/schema.ts). The migration adds CHECK constraints Prisma
-// cannot express: plan and status values, and platform_org_id required for a
-// paid org / absent for a trial org (hand-added to the generated SQL).
+// cannot express (hand-added to the generated SQL): plan and status values;
+// platform_org_id required for a paid org, absent for a trial org, and a positive
+// integer when set; trial_ends_at required for a trial org; period_anchor
+// required for a paid org.
 // =============================================================================
 model Organization {
   id            String    @id @default(uuid())
@@ -882,7 +884,10 @@ model Organization {
   status        String
   trialEndsAt   DateTime? @map("trial_ends_at")
   readOnlyUntil DateTime? @map("read_only_until")
-  // The platform (Alien) organisation billed for this org's usage.
+  // The platform (Alien) organisation billed for this org's usage. Stored as
+  // text although it is an integer serial in the web-app: it is an opaque
+  // cross-service reference, never computed on, and the CHECK keeps it a
+  // positive integer.
   platformOrgId String?   @map("platform_org_id")
   // The conversion date (trial/pilot -> paid): anchors the billing period.
   periodAnchor  DateTime? @map("period_anchor")
@@ -895,7 +900,6 @@ model Organization {
 }
 
 model OrganizationFeature {
-  id          String   @id @default(uuid())
   orgId       String   @map("org_id")
   feature     String
   grantedById String   @map("granted_by_id")
@@ -904,7 +908,7 @@ model OrganizationFeature {
   org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
   grantedBy User         @relation(fields: [grantedById], references: [id], onDelete: Restrict)
 
-  @@unique([orgId, feature])
+  @@id([orgId, feature])
   @@index([grantedById])
   @@map("organization_feature")
 }
