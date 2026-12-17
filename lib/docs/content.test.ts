@@ -9,11 +9,10 @@ import { readdirSync } from "node:fs"
 import path from "node:path"
 import { isValidElement, type ReactElement, type ReactNode } from "react"
 import ReactMarkdown from "react-markdown"
-import remarkGfm from "remark-gfm"
-import rehypeSanitize from "rehype-sanitize"
 
 import { DOC_SLUGS, DOCS_CONTENT_DIR, isDocSlug } from "@/lib/constants"
 import { routing } from "@/i18n/routing"
+import { DOCS_MARKDOWN_PIPELINE } from "./markdown-pipeline"
 import { docFilePath, isAppLocale, loadDocSource } from "./content"
 import fr from "@/messages/fr.json"
 import en from "@/messages/en.json"
@@ -24,13 +23,9 @@ const INTERNAL_DOC_LINK = /\]\((\/docs\/[^)#\s]*)\)/g
 
 // react-dom/server refuses to load under the react-server condition this suite
 // runs with, so the page is parsed through the same react-markdown pipeline as
-// the route and the element tree is inspected. `next build` renders them for real.
+// the route (DOCS_MARKDOWN_PIPELINE, imported by both) and the element tree is inspected. `next build` renders them for real.
 function parsePage(source: string): ReactNode {
-  return ReactMarkdown({
-    children: source,
-    remarkPlugins: [remarkGfm],
-    rehypePlugins: [rehypeSanitize],
-  })
+  return ReactMarkdown({ children: source, ...DOCS_MARKDOWN_PIPELINE })
 }
 
 type ElementProps = { children?: ReactNode; [prop: string]: unknown }
@@ -70,7 +65,7 @@ test("only listed slugs and routing locales ever reach a file path", () => {
   assert.equal(isAppLocale("../fr"), false)
 })
 
-test("hostile markdown is neutralised by the same pipeline: no script, no handler, no javascript: link", () => {
+test("hostile markdown through the shipped pipeline: no script, no handler, no javascript: link (react-markdown's defaults, not rehype-sanitize)", () => {
   const hostile = [
     "# Title",
     "<script>alert(1)</script>",

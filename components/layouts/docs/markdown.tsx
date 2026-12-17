@@ -1,15 +1,14 @@
 // components/layouts/docs/markdown.tsx
 // LayoutDocsMarkdown — renders one documentation page's markdown. A server
 // component: the page is static, nothing here needs the client. The content is
-// our own, but it still goes through rehype-sanitize, like every other
-// markdown surface of the app. In-app links (`/docs/...`) go through the
+// our own, rendered with the shared pipeline (lib/docs/markdown-pipeline.ts).
+// In-app links (`/docs/...`) go through the
 // locale-aware Link so the `as-needed` prefix is honoured; anything else opens
 // in a new tab.
 
 import ReactMarkdown, { type Components } from "react-markdown"
-import remarkGfm from "remark-gfm"
-import rehypeSanitize from "rehype-sanitize"
 import { Link } from "@/i18n/navigation"
+import { DOCS_MARKDOWN_PIPELINE } from "@/lib/docs/markdown-pipeline"
 
 const DOCS_MD_COMPONENTS: Components = {
   h1: ({ children }) => (
@@ -72,11 +71,7 @@ const DOCS_MD_COMPONENTS: Components = {
 
 export function LayoutDocsMarkdown({ source }: { source: string }) {
   return (
-    <ReactMarkdown
-      remarkPlugins={[remarkGfm]}
-      rehypePlugins={[rehypeSanitize]}
-      components={DOCS_MD_COMPONENTS}
-    >
+    <ReactMarkdown {...DOCS_MARKDOWN_PIPELINE} components={DOCS_MD_COMPONENTS}>
       {source}
     </ReactMarkdown>
   )
