@@ -147,7 +147,7 @@ for (const plan of PLAN_NAMES) {
 }
 
 for (const plan of PLAN_NAMES) {
-  test(`${plan}: ceiling rules — >= limit, null when limit is null, equal allowed`, () => {
+  test(`${plan}: ceiling rules — >= limit, null exactly when limit is null, equal allowed`, () => {
     let c = clone()
     c[plan].quotas.notes = { limit: 10, ceiling: 9, period: "total" }
     assert.throws(() => parseBnfPlans(env(c)), new RegExp(`${plan}\\.quotas\\.notes\\.ceiling: must be >= limit`))
@@ -159,6 +159,15 @@ for (const plan of PLAN_NAMES) {
     assert.doesNotThrow(() => parseBnfPlans(env(c)))
     c = clone()
     c[plan].quotas.notes = { limit: 10, ceiling: null, period: "total" }
+    assert.throws(
+      () => parseBnfPlans(env(c)),
+      new RegExp(`BNF_PLANS.*${plan}\\.quotas\\.notes\\.ceiling: must not be null when limit is 10`),
+    )
+    c = clone()
+    c[plan].quotas.notes = { limit: 0, ceiling: null, period: "total" }
+    assert.throws(() => parseBnfPlans(env(c)), new RegExp(`${plan}\\.quotas\\.notes\\.ceiling: must not be null`))
+    c = clone()
+    c[plan].quotas.notes = { limit: null, ceiling: null, period: "total" }
     assert.doesNotThrow(() => parseBnfPlans(env(c)))
     c = clone()
     c[plan].quotas.notes = { limit: 10, ceiling: 0, period: "total" }
@@ -227,23 +236,23 @@ for (const plan of PLAN_NAMES) {
   })
 }
 
-test("planQuota returns { limit, period } for every plan and every key", () => {
+test("planQuota returns { limit, ceiling, period } for every plan and every key", () => {
   for (const plan of PLAN_NAMES) {
     for (const key of QUOTA_KEYS) {
-      const { limit, period } = PLANS[plan].quotas[key]
-      assert.deepEqual(planQuota(plan, key, PLANS), { limit, period }, `${plan}.${key}`)
+      const { limit, ceiling, period } = PLANS[plan].quotas[key]
+      assert.deepEqual(planQuota(plan, key, PLANS), { limit, ceiling, period }, `${plan}.${key}`)
     }
   }
-  assert.deepEqual(planQuota("paid", "tokens", PLANS), { limit: 250_000_000, period: "month" })
-  assert.deepEqual(planQuota("paid", "notes", PLANS), { limit: null, period: "total" })
-  assert.deepEqual(Object.keys(planQuota("trial", "tokens", PLANS)).sort(), ["limit", "period"])
+  assert.deepEqual(planQuota("paid", "tokens", PLANS), { limit: 250_000_000, ceiling: 750_000_000, period: "month" })
+  assert.deepEqual(planQuota("paid", "notes", PLANS), { limit: null, ceiling: null, period: "total" })
+  assert.deepEqual(Object.keys(planQuota("trial", "tokens", PLANS)).sort(), ["ceiling", "limit", "period"])
 })
 
 test("planQuota reads the process BNF_PLANS when no plans are passed", () => {
   const before = process.env[BNF_PLANS_ENV]
   process.env[BNF_PLANS_ENV] = JSON.stringify(PLANS)
   try {
-    assert.deepEqual(planQuota("trial", "agent_turns"), { limit: 25, period: "month" })
+    assert.deepEqual(planQuota("trial", "agent_turns"), { limit: 25, ceiling: 25, period: "month" })
   } finally {
     if (before === undefined) delete process.env[BNF_PLANS_ENV]
     else process.env[BNF_PLANS_ENV] = before

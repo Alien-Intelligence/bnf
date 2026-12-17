@@ -62,11 +62,20 @@ const quotaSchema = z
     period: z.enum(QUOTA_PERIODS),
   })
   .superRefine((quota, ctx) => {
+    // ceiling is null exactly when limit is null: a forgotten ceiling must
+    // never mean unlimited overage.
     if (quota.limit === null && quota.ceiling !== null) {
       ctx.addIssue({
         code: "custom",
         path: ["ceiling"],
         message: "must be null when limit is null (no cap, so no hard stop)",
+      })
+    }
+    if (quota.limit !== null && quota.ceiling === null) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["ceiling"],
+        message: `must not be null when limit is ${quota.limit} (a null ceiling would be unlimited overage)`,
       })
     }
     if (quota.limit !== null && quota.ceiling !== null && quota.ceiling < quota.limit) {
@@ -171,15 +180,18 @@ export function assertBootBnfPlans(source: Record<string, string | undefined>): 
 }
 
 /**
- * The limit and period of one quota of one plan, from the validated plans
- * (the process's BNF_PLANS unless `plans` is given). `limit` null = metered
- * with no cap; 0 = none allowed.
+ * One quota of one plan, from the validated plans (the process's BNF_PLANS
+ * unless `plans` is given). `limit` is what the plan includes; `ceiling` is the
+ * hard stop that enforcement compares usage with; usage between the two is
+ * billed overage. `limit` and `ceiling` are both null (metered, no cap) or both
+ * numbers; 0 = none allowed. `tokens` covers input and output together, so
+ * their SUM is what is compared with it.
  */
 export function planQuota(
   plan: PlanName,
   key: QuotaKey,
   plans: BnfPlans = requireBnfPlans(),
-): { limit: number | null; period: QuotaPeriod } {
-  const { limit, period } = plans[plan].quotas[key]
-  return { limit, period }
+): { limit: number | null; ceiling: number | null; period: QuotaPeriod } {
+  const { limit, ceiling, period } = plans[plan].quotas[key]
+  return { limit, ceiling, period }
 }
