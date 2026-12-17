@@ -21,15 +21,23 @@ pg_host=$(echo "$DATABASE_URL" | sed -E 's|.*@([^:/]+).*|\1|')
 pg_port=$(echo "$DATABASE_URL" | sed -nE 's|.*@[^:/]+:([0-9]+).*|\1|p')
 pg_port=${pg_port:-5432}
 
+# Bounded wait: PG_MAX_ATTEMPTS x (PG_RETRY_SLEEP_S sleep + PG_CONNECT_TIMEOUT_S
+# pg_isready connect timeout) = 60 x 3 s = 180 s at most, against a host that
+# drops packets too (pg_isready's own default is 3 s per attempt). The chart's
+# startupProbe window (300 s) must stay above this plus the migrations.
+PG_MAX_ATTEMPTS=60
+PG_RETRY_SLEEP_S=2
+PG_CONNECT_TIMEOUT_S=1
+
 echo "[entrypoint] Waiting for Postgres at ${pg_host}:${pg_port}..."
 attempts=0
-until pg_isready -h "$pg_host" -p "$pg_port" -q; do
+until pg_isready -h "$pg_host" -p "$pg_port" -t "$PG_CONNECT_TIMEOUT_S" -q; do
   attempts=$((attempts + 1))
-  if [[ $attempts -ge 60 ]]; then
+  if [[ $attempts -ge $PG_MAX_ATTEMPTS ]]; then
     echo "[entrypoint] ERROR: Postgres not ready after ${attempts} attempts" >&2
     exit 1
   fi
-  sleep 2
+  sleep "$PG_RETRY_SLEEP_S"
 done
 echo "[entrypoint] Postgres is ready."
 
