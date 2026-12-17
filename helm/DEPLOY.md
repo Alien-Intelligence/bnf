@@ -362,6 +362,7 @@ truth to avoid churn.)
 |---|---|---|
 | `image.tag` / `worker.image.tag` | App / worker image tags | `0.1.0` |
 | `config.publicUrl` | Public host (BETTER_AUTH_URL + APP_URL) | `https://bnf.demo.alien.club` |
+| `config.readinessDbTimeoutMs` | Bound (ms) of the readiness route's `SELECT 1`; must stay below `readinessProbe.timeoutSeconds` x 1000. Ignored by 0.20.x images; an env on one also sets `startupProbe`/`livenessProbe`/`readinessProbe` `.httpGet.path` to `/` | `2000` |
 | `config.clusterMode` | `real` → worker + datacluster RAG; `fake` → in-process fixtures | `real` |
 | `config.bnfMcpUrl` | BnF MCP endpoint | `https://bnf.mcp.alien.club/mcp` |
 | `config.mail.{senderAddress,senderName,replyTo,delegatedUser,sendTimeoutMs}` | Transactional email (rendered into `BNF_MAIL`, every key required; `sendTimeoutMs` is a whole number in 1..60000). `delegatedUser` is the Workspace user the service account impersonates; `senderAddress` must be it or one of its aliases. The key is the `MAIL_SERVICE_ACCOUNT_KEY` secret property | `noreply@alien.club`, 15000 ms |

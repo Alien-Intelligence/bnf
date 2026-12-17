@@ -39,22 +39,51 @@ resources:
     # and research, heading for an OOM kill of the only replica.
     memory: 4Gi
 
-# App boots at root `/`; the locale middleware 307-redirects, which counts as a
-# probe success (k8s treats any 2xx/3xx as healthy).
+# Probes target the unauthenticated routes (app/api/livez, app/api/readyz), not `/`:
+# `/` renders through the locale middleware and the auth layer, so a probe on it
+# measures far more than "the process is alive" and 307s on any path change.
+#
+#   startup   /api/livez — the container's entrypoint waits for Postgres and runs
+#             `prisma migrate deploy` BEFORE the server listens. Worst-case wait
+#             against a host that answers nothing: 60 x 2 s pg_isready + 59 x 1 s
+#             sleep = 179 s (docker/entrypoint.sh). The startup probe owns the whole
+#             window (5 s x 60 = 300 s), which leaves 300 - 179 = 121 s for the
+#             migrations and the server's boot,
+#             so liveness needs no initialDelay guess and
+#             a slow migration is not killed by it. Livez, not readyz: the entrypoint
+#             already gates on the database.
+#   liveness  /api/livez — touches no dependency: a database outage must never
+#             restart the pod.
+#   readiness /api/readyz — `SELECT 1` bounded by config.readinessDbTimeoutMs; 503
+#             pulls the pod out of the Service without restarting it. The probe's
+#             timeoutSeconds must exceed that bound (the chart refuses to render
+#             otherwise — see configmap.yaml).
+#
+# The paths are values (startupProbe/livenessProbe/readinessProbe .httpGet.path) and
+# the templates render exactly what is set. An environment that still runs an app
+# image that predates these routes (no /api/livez, no /api/readyz) overrides all three to `/`
+# (the locale middleware 307s, which counts as success) until it is promoted.
+# READINESS_DB_TIMEOUT_MS (config.readinessDbTimeoutMs) is ignored by 0.20.x images.
+startupProbe:
+  httpGet:
+    path: /api/livez
+    port: 3000
+  periodSeconds: 5
+  timeoutSeconds: 3
+  failureThreshold: 60
+
 livenessProbe:
   httpGet:
-    path: /
+    path: /api/livez
     port: 3000
-  initialDelaySeconds: 30
   periodSeconds: 10
   timeoutSeconds: 5
   failureThreshold: 3
 
 readinessProbe:
   httpGet:
-    path: /
+    path: /api/readyz
     port: 3000
-  initialDelaySeconds: 10
   periodSeconds: 5
   timeoutSeconds: 3
   failureThreshold: 3
@@ -64,6 +93,11 @@ config:
   # it; APP_URL is the base for cluster-callback URLs (overridden in-cluster by
   # WORKER_CALLBACK_BASE_URL, set automatically — see configmap.yaml).
   publicUrl: https://bnf.demo.alien.club
+
+  # Wall-clock bound (ms) on GET /api/readyz's `SELECT 1` (app env
+  # READINESS_DB_TIMEOUT_MS). Must stay under readinessProbe.timeoutSeconds, or
+  # kubelet times out before the route can answer 503.
+  readinessDbTimeoutMs: 2000
 
   # Ingest path + research RAG path. "real" routes ingestion to the bundled
   # worker (WORKER_RUNNER_URL) and RAG to the data-cluster MCP. "fake" uses the
