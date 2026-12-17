@@ -355,6 +355,7 @@ truth to avoid churn.)
 |---|---|---|
 | `image.tag` / `worker.image.tag` | App / worker image tags | `0.1.0` |
 | `config.publicUrl` | Public host (BETTER_AUTH_URL + APP_URL) | `https://bnf.demo.alien.club` |
+| `config.readinessDbTimeoutMs` | Bound (ms) of the readiness route's `SELECT 1`; must stay below `readinessProbe.timeoutSeconds` x 1000. Ignored by 0.20.x images; an env on one also sets `startupProbe`/`livenessProbe`/`readinessProbe` `.httpGet.path` to `/` | `2000` |
 | `config.clusterMode` | `real` → worker + datacluster RAG; `fake` → in-process fixtures | `real` |
 | `config.bnfMcpUrl` | BnF MCP endpoint | `https://bnf.mcp.alien.club/mcp` |
 | `config.dataclusterMcpUrl` | RAG MCP endpoint (real mode) | (alpha) |

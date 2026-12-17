@@ -10,6 +10,13 @@ metadata:
 data:
   BETTER_AUTH_URL: {{ .Values.config.publicUrl | quote }}
   APP_URL: {{ .Values.config.publicUrl | quote }}
+  # Bound on the readiness route's database ping (app/api/readyz). It must be
+  # shorter than the readiness probe's own timeout, or kubelet gives up before
+  # the route can answer 503.
+  {{- if ge (int .Values.config.readinessDbTimeoutMs) (mul (int .Values.readinessProbe.timeoutSeconds) 1000) }}
+  {{- fail "config.readinessDbTimeoutMs must be below readinessProbe.timeoutSeconds * 1000" }}
+  {{- end }}
+  READINESS_DB_TIMEOUT_MS: {{ required "config.readinessDbTimeoutMs is required" .Values.config.readinessDbTimeoutMs | quote }}
   CLUSTER_MODE: {{ .Values.config.clusterMode | quote }}
   BNF_MCP_URL: {{ .Values.config.bnfMcpUrl | quote }}
   # App-side BnF MCP rate limiter (lib/mcp/rate-limit.ts). The buckets are
