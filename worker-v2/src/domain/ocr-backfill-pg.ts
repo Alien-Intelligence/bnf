@@ -29,6 +29,7 @@ import {
   type OcrBackfillRow,
   type OcrBackfillStore,
 } from "./ocr-backfill.js";
+import { inTransaction } from "./pg-tx.js";
 
 export const OCR_BACKFILL_TABLE = "sandbox_ingest_v2.ocr_quality_backfill";
 
@@ -60,10 +61,6 @@ function toRow(r: Row): OcrBackfillRow {
   };
 }
 
-function errMsg(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
-
 export class PgOcrBackfillStore implements OcrBackfillStore {
   private readonly now: () => number;
 
@@ -78,30 +75,10 @@ export class PgOcrBackfillStore implements OcrBackfillStore {
     validateOcrBackfillPolicy(policy);
     signal.throwIfAborted();
     const now = new Date(this.now());
-    const client = await this.pool.connect();
-    let broken: Error | undefined;
-    try {
-      await client.query("BEGIN");
-      try {
-        signal.throwIfAborted();
-        const result = await this.requestIn(client, ark, policy, now);
-        await client.query("COMMIT");
-        return result;
-      } catch (e) {
-        // The ORIGINAL error is what the caller must see; a failed ROLLBACK
-        // means the connection is unusable — it is logged into the error and
-        // the client is destroyed on release instead of returned to the pool.
-        try {
-          await client.query("ROLLBACK");
-        } catch (rollbackError) {
-          broken = rollbackError instanceof Error ? rollbackError : new Error(errMsg(rollbackError));
-          throw new Error(`${errMsg(e)} (and ROLLBACK failed: ${broken.message})`, { cause: e });
-        }
-        throw e;
-      }
-    } finally {
-      client.release(broken);
-    }
+    return inTransaction(this.pool, async (client) => {
+      signal.throwIfAborted();
+      return this.requestIn(client, ark, policy, now);
+    });
   }
 
   private async requestIn(

@@ -11,6 +11,7 @@
 import type { Pool } from "pg";
 
 import { insertDocRows } from "./doc-state-pg.js";
+import { inTransaction } from "./pg-tx.js";
 import type { DocSeed } from "./doc-state.js";
 import type { CancelOutcome, IngestRun, IngestRunInput, RunStore } from "./run.js";
 
@@ -73,9 +74,7 @@ export class PgRunStore implements RunStore {
   }
 
   async open(input: IngestRunInput, docs: DocSeed[]): Promise<{ run: IngestRun; created: boolean }> {
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
+    return inTransaction(this.pool, async (client) => {
       // Serializes every opener of this app job until commit; a later opener
       // then sees the committed run (the app_job_id index is not unique).
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [input.appJobId]);
@@ -85,7 +84,6 @@ export class PgRunStore implements RunStore {
       );
       const existing = rows[0];
       if (existing) {
-        await client.query("COMMIT");
         return { run: toRun(existing), created: false };
       }
       const inserted = await client.query<RunRow>(
@@ -105,14 +103,8 @@ export class PgRunStore implements RunStore {
         ],
       );
       await insertDocRows(client, docs);
-      await client.query("COMMIT");
       return { run: toRun(inserted.rows[0] as RunRow), created: true };
-    } catch (e) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      throw e;
-    } finally {
-      client.release();
-    }
+    });
   }
 
   async get(runId: string): Promise<IngestRun | null> {

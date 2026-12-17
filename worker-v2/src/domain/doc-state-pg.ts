@@ -18,6 +18,7 @@ import type { Pool } from "pg";
 
 import type { DocMeta } from "./types.js";
 import type { Lane } from "./queues.js";
+import { inTransaction } from "./pg-tx.js";
 import type {
   DocRow,
   DocScope,
@@ -169,18 +170,10 @@ export class PgDocState implements DocStateStore {
   }
 
   private async applySchemaOnce(sql: string): Promise<void> {
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
+    await inTransaction(this.pool, async (client) => {
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [SCHEMA_LOCK_KEY]);
       await client.query(sql);
-      await client.query("COMMIT");
-    } catch (e) {
-      await client.query("ROLLBACK");
-      throw e;
-    } finally {
-      client.release();
-    }
+    });
   }
 
   async upsertDoc(d: DocSeed): Promise<void> {

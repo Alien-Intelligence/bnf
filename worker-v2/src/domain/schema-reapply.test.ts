@@ -169,3 +169,20 @@ describe("schema.sql re-applied over rows written by 2844380", { skip: admin ? u
     }
   });
 });
+
+test("migrate: a failed ROLLBACK does not hide why the schema was refused, and drops the connection", async () => {
+  const released: unknown[] = [];
+  const refused = new Error("schema refused");
+  const client = {
+    async query(sql: string) {
+      if (sql === "ROLLBACK") throw new Error("connection lost");
+      if (sql !== "BEGIN" && !sql.startsWith("SELECT pg_advisory_xact_lock")) throw refused;
+    },
+    release: (err?: unknown) => void released.push(err),
+  };
+  const pool = Object.assign(new Pool(), { connect: async () => client });
+
+  await assert.rejects(new PgDocState(pool).migrate(), (e) => e instanceof Error && e.cause === refused);
+  assert.equal(released.length, 1);
+  assert.ok(released[0] instanceof Error, "a client in an unknown state never returns to the pool");
+});
