@@ -8,6 +8,10 @@ import { env } from "@/lib/env"
 import { localePrefixedPath } from "@/lib/auth-redirect"
 import { APP_LOCALES, PUBLIC_ROUTES, ROBOTS_DISALLOWED_ROUTES } from "@/lib/constants"
 
+// Read APP_URL at request time: the image is built with a placeholder APP_URL
+// and run with the real one, so a prerendered file would serve the build host.
+export const dynamic = "force-dynamic"
+
 export default function robots(): MetadataRoute.Robots {
   return {
     rules: {

@@ -14,7 +14,7 @@ import { CardMarketingVideoSlot } from "@/components/cards/marketing/video-slot"
 import { redirect } from "@/i18n/navigation"
 import { findSessionUser } from "@/lib/auth-helpers"
 import { localePrefixedPath } from "@/lib/auth-redirect"
-import { APP_LOCALES, LANDING_VIDEO, ROUTES } from "@/lib/constants"
+import { APP_LOCALES, HREFLANG_DEFAULT, LANDING_VIDEO, OG_IMAGE_SIZE, OG_LOCALE, ROUTES } from "@/lib/constants"
 import { routing, type AppLocale } from "@/i18n/routing"
 
 type LandingParams = { params: Promise<{ locale: string }> }
@@ -30,25 +30,32 @@ export async function generateMetadata({ params }: LandingParams): Promise<Metad
   const t = await getTranslations({ locale, namespace: "landing.meta" })
   const title = t("title")
   const description = t("description")
+  const image = {
+    url: localePrefixedPath(ROUTES.ogImage, locale),
+    ...OG_IMAGE_SIZE,
+    alt: t("siteName"),
+  }
 
   return {
     title: { absolute: title },
     description,
     alternates: {
       canonical: localePrefixedPath(ROUTES.root, locale),
-      languages: Object.fromEntries(
-        APP_LOCALES.map((l) => [l, localePrefixedPath(ROUTES.root, l)]),
-      ),
+      languages: {
+        ...Object.fromEntries(APP_LOCALES.map((l) => [l, localePrefixedPath(ROUTES.root, l)])),
+        [HREFLANG_DEFAULT]: localePrefixedPath(ROUTES.root, routing.defaultLocale),
+      },
     },
     openGraph: {
       type: "website",
       siteName: t("siteName"),
-      locale,
+      locale: OG_LOCALE[locale],
       title,
       description,
       url: localePrefixedPath(ROUTES.root, locale),
+      images: [image],
     },
-    twitter: { card: "summary_large_image", title, description },
+    twitter: { card: "summary_large_image", title, description, images: [image] },
   }
 }
 

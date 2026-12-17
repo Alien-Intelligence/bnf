@@ -1,23 +1,21 @@
-// app/[locale]/(marketing)/opengraph-image.tsx
-// The landing's social card, rendered per locale at build/first request. Uses
-// the app's dark palette and the product title; text comes from the same
-// `landing.og` messages as the page, so both languages stay in step.
+// app/[locale]/(marketing)/og/route.tsx
+// The landing's social card, rendered per locale. A route handler rather than
+// the opengraph-image file convention so the URL is stable and follows the
+// app's locale prefixing (`/og`, `/en/og`): the convention's URL carried an
+// explicit `/fr/` that is then redirected. Dark palette and product title; the
+// text comes from the same `landing.og` messages as the page.
 
 import { ImageResponse } from "next/og"
 import { getTranslations } from "next-intl/server"
 import { OG_IMAGE_SIZE } from "@/lib/constants"
 import { routing } from "@/i18n/routing"
 
-export const size = OG_IMAGE_SIZE
-export const contentType = "image/png"
-// Language-neutral: the brand line, identical in both locales.
-export const alt = "Alien Intelligence × BnF"
+const size = OG_IMAGE_SIZE
 
-export default async function OpengraphImage({
-  params,
-}: {
-  params: Promise<{ locale: string }>
-}) {
+export async function GET(
+  _request: Request,
+  { params }: { params: Promise<{ locale: string }> },
+) {
   const { locale } = await params
   if (!routing.locales.some((l) => l === locale)) throw new Error(`Unsupported locale "${locale}"`)
   const t = await getTranslations({ locale, namespace: "landing.og" })

@@ -1234,7 +1234,7 @@
     "meta": {
       "siteName": "Alien Intelligence × BnF",
       "title": "Build, ingest and query your BnF corpus — Alien Intelligence × BnF",
-      "description": "A research workspace on the collections of the Bibliothèque nationale de France: an AI agent helps you build a corpus, index it, then answer your questions with notes that cite every document and every folio."
+      "description": "Build a corpus from the BnF collections, ingest it, then query it: the AI agent answers with notes that cite every source."
     },
     "og": {
       "eyebrow": "Alien Intelligence × BnF",

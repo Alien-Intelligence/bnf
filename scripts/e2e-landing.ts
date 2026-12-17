@@ -24,7 +24,7 @@ import { randomUUID } from "node:crypto"
 import { routing } from "@/i18n/routing"
 import { prisma } from "@/lib/db"
 import { localePrefixedPath } from "@/lib/auth-redirect"
-import { APP_LOCALES, AUTH_ENDPOINT, PUBLIC_ROUTES, ROBOTS_DISALLOWED_ROUTES, ROUTES } from "@/lib/constants"
+import { APP_LOCALES, AUTH_ENDPOINT, HREFLANG_DEFAULT, OG_LOCALE, PUBLIC_ROUTES, ROBOTS_DISALLOWED_ROUTES, ROUTES } from "@/lib/constants"
 import en from "@/messages/en.json"
 import fr from "@/messages/fr.json"
 import { check, printVerdict, requireServer, section } from "./e2e/harness"
@@ -102,19 +102,22 @@ async function anonymousLanding(locale: (typeof APP_LOCALES)[number]): Promise<v
   const title = /<title>([^<]*)<\/title>/.exec(html)?.[1] ?? null
   check(`${tag} <title> is the localized title`, title === escaped(m.meta.title), `title=${title}`)
   check(`${tag} meta description`, meta(html, "name", "description") === escaped(m.meta.description), "description")
-  check(`${tag} og:title / og:locale`, meta(html, "property", "og:title") === escaped(m.meta.title) && meta(html, "property", "og:locale") === locale, `og:locale=${meta(html, "property", "og:locale")}`)
+  check(`${tag} og:title / og:locale`, meta(html, "property", "og:title") === escaped(m.meta.title) && meta(html, "property", "og:locale") === OG_LOCALE[locale], `og:locale=${meta(html, "property", "og:locale")}`)
   const canonical = new RegExp(`<link rel="canonical" href="([^"]*)"`).exec(html)?.[1] ?? null
   check(`${tag} canonical is on APP_URL`, canonical === absoluteUrl(localePrefixedPath(ROUTES.root, locale)), `canonical=${canonical}`)
   for (const l of APP_LOCALES) {
     check(`${tag} hreflang ${l}`, html.includes(`hrefLang="${l}" href="${absoluteUrl(localePrefixedPath(ROUTES.root, l))}"`), `hreflang=${l}`)
   }
 
+  check(`${tag} hreflang x-default → the default locale's page`, html.includes(`hrefLang="${HREFLANG_DEFAULT}" href="${absoluteUrl(localePrefixedPath(ROUTES.root, routing.defaultLocale))}"`), "x-default")
+  check(`${tag} meta description ≤ 160 characters`, m.meta.description.length <= 160, `length=${m.meta.description.length}`)
   const ogImage = meta(html, "property", "og:image")
   check(`${tag} og:image present, on APP_URL`, ogImage !== null && ogImage.startsWith(`${BASE}/`), `og:image=${ogImage}`)
   check(`${tag} twitter:card summary_large_image`, meta(html, "name", "twitter:card") === "summary_large_image", "twitter:card")
+  check(`${tag} og:image path is the locale's own, never a redirected /fr/ form`, ogImage === absoluteUrl(localePrefixedPath(ROUTES.ogImage, locale)), `og:image=${ogImage}`)
   if (ogImage === null) return
   // The image URL is absolute on APP_URL; fetch it from the server under test.
-  const img = await fetch(`${BASE}${new URL(ogImage).pathname}`, { signal: bounded() })
+  const img = await fetch(`${BASE}${new URL(ogImage).pathname}`, { redirect: "manual", signal: bounded() })
   const bytes = new Uint8Array(await img.arrayBuffer())
   const isPng = bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
   check(`${tag} og:image returns a PNG`, img.status === 200 && img.headers.get("content-type") === "image/png" && isPng, `status=${img.status} type=${img.headers.get("content-type")} bytes=${bytes.length}`)

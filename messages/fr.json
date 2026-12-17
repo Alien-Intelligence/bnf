@@ -1234,7 +1234,7 @@
     "meta": {
       "siteName": "Alien Intelligence × BnF",
       "title": "Constituez, ingérez, interrogez votre corpus BnF — Alien Intelligence × BnF",
-      "description": "Un espace de recherche sur les collections de la Bibliothèque nationale de France : un agent IA vous aide à constituer un corpus, à l'indexer, puis à y répondre à vos questions par des notes qui citent chaque document et chaque folio."
+      "description": "Constituez un corpus dans les collections de la BnF, ingérez-le, puis interrogez-le : l'agent IA répond par des notes qui citent chaque source."
     },
     "og": {
       "eyebrow": "Alien Intelligence × BnF",

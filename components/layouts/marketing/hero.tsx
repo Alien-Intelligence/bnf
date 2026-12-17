@@ -13,7 +13,7 @@ export function LayoutMarketingHero() {
 
   return (
     <section className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-6 pb-12 pt-16 sm:pt-24">
-      <Image src="/brand/glyph-w.svg" alt="" width={19} height={27} priority className="h-10 w-auto opacity-90" />
+      <Image src="/brand/glyph-w.svg" alt="" width={19} height={27} priority className="h-10 w-auto self-start opacity-90" />
       <span className="mono-eyebrow">{t("eyebrow")}</span>
       <h1 className="max-w-3xl text-4xl font-semibold leading-tight sm:text-5xl">{t("title")}</h1>
       <p className="max-w-2xl text-base text-muted-foreground sm:text-lg">{t("subtitle")}</p>

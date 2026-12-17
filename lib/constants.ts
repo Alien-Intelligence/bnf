@@ -63,6 +63,8 @@ export const ROUTES = {
   signIn: "/sign-in",
   signUp: "/sign-up",
   forgotPassword: "/forgot-password",
+  /** The landing's Open Graph card (app/[locale]/(marketing)/og/route.tsx), one per locale. */
+  ogImage: "/og",
   /** The public demo request page (WP18.3). */
   demo: "/demo",
   /** The site root: the public landing for anonymous visitors, /projects for signed-in ones. */
@@ -100,6 +102,12 @@ export const LANDING_VIDEO_ANCHOR = "video"
 
 /** The audiences the landing names; each is a key under `landing.audience.items`. */
 export const LANDING_AUDIENCES = ["researchers", "librarians", "teams"] as const
+
+/** Open Graph `og:locale` (language_TERRITORY) for each app locale. */
+export const OG_LOCALE = { fr: "fr_FR", en: "en_GB" } as const satisfies Record<(typeof APP_LOCALES)[number], string>
+
+/** hreflang value for "any other language"; points at the default locale's page. */
+export const HREFLANG_DEFAULT = "x-default"
 
 /** Open Graph card size (px): the 1.91:1 ratio social networks crop to. */
 export const OG_IMAGE_SIZE = { width: 1200, height: 630 } as const
