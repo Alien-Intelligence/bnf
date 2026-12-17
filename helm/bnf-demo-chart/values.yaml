@@ -529,6 +529,11 @@ secrets:
   scalewaySecretName: bnf-demo-prod
 
   # --- App credentials ---
+  # Session-signing key and ingest-callback HMAC key. Both are required and have
+  # no generated fallback: seed them in the Scaleway secret before first deploy.
+  # Rotating either invalidates all sessions / in-flight ingest jobs.
+  betterAuthSecretProperty: BETTER_AUTH_SECRET
+  jobCallbackSecretProperty: JOB_CALLBACK_SECRET
   anthropicApiKeyProperty: ANTHROPIC_API_KEY
   bnfMcpTokenProperty: BNF_MCP_TOKEN
   # data-cluster bearer (RAG via datacluster MCP); shared with the worker.
@@ -562,6 +567,10 @@ secrets:
 podAnnotations:
   # OTel Node.js auto-instrumentation sidecar (Instrumentation CR in signoz ns).
   instrumentation.opentelemetry.io/inject-nodejs: "signoz/signoz-instrumentation"
+
+# Pod annotations for the worker and broker pods (empty by default).
+workerPodAnnotations: {}
+brokerPodAnnotations: {}
 
 securityContext:
   runAsNonRoot: true

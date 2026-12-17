@@ -42,8 +42,6 @@ spec:
             - configMapRef:
                 name: {{ include "bnf-demo.fullname" . }}-config
             - secretRef:
-                name: {{ include "bnf-demo.fullname" . }}-app
-            - secretRef:
                 name: {{ include "bnf-demo.fullname" . }}-app-creds
             {{- if .Values.config.authentikBaseUrl }}
             # Alien Auth (Authentik) SSO client id/secret — see externalsecret.yaml.
