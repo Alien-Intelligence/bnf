@@ -97,3 +97,13 @@ export function parseServiceAccountKey(source: Record<string, string | undefined
   }
   return { clientEmail: parsed.data.client_email, privateKey: parsed.data.private_key }
 }
+
+/**
+ * The boot rule: BNF_MAIL and MAIL_SERVICE_ACCOUNT_KEY must both parse, or the
+ * process refuses to start naming the key. Pure, so it is testable without
+ * reloading lib/env.ts. Called from lib/env.ts (imported by instrumentation.ts).
+ */
+export function assertBootMailEnv(source: Record<string, string | undefined>): void {
+  parseMailConfig(source)
+  parseServiceAccountKey(source)
+}

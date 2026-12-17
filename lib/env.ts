@@ -1,6 +1,8 @@
 import "server-only"
 import { z } from "zod"
 
+import { assertBootMailEnv } from "@/lib/mail/config"
+
 // ---------------------------------------------------------------------------
 // Boot-time env — required for the server to start.
 // ---------------------------------------------------------------------------
@@ -367,3 +369,7 @@ export function requireBnfRateEnv(): BnfRateEnv {
 
 // Boot check — see the section comment above.
 assertBootBnfRateEnv(process.env)
+
+// Mail boot check: BNF_MAIL and MAIL_SERVICE_ACCOUNT_KEY are required, always
+// (lib/mail/config.ts). A pod without them refuses to start, naming the key.
+assertBootMailEnv(process.env)

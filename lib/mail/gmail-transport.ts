@@ -26,6 +26,13 @@ export type GmailTransportOptions = {
   fetchImplementation?: typeof fetch
 }
 
+/** The HTTP status carried by a gaxios error, when the failure was an HTTP answer. */
+function httpStatusOf(err: unknown): number | undefined {
+  if (typeof err !== "object" || err === null) return undefined
+  const { status } = err as { status?: unknown }
+  return typeof status === "number" && Number.isInteger(status) ? status : undefined
+}
+
 export class GmailTransport implements MailTransport {
   private readonly client: JWT
 
@@ -59,7 +66,7 @@ export class GmailTransport implements MailTransport {
       // Only the message: a gaxios error object carries the request config,
       // which holds the bearer token.
       const reason = err instanceof Error ? err.message : String(err)
-      throw new MailError(MAIL_ERROR_KIND.TRANSPORT, `gmail send failed: ${reason}`)
+      throw new MailError(MAIL_ERROR_KIND.TRANSPORT, `gmail send failed: ${reason}`, httpStatusOf(err))
     }
     const parsed = sendResponseSchema.safeParse(data)
     if (!parsed.success) {

@@ -17,9 +17,32 @@ export type OutgoingMail = {
 const LINE_BREAK = /[\r\n]/
 const ADDRESS = /^[^\s@<>,;"]+@[^\s@<>,;"]+$/
 
-/** RFC 2047 encoded-word: safe for any UTF-8 header text. */
-function encodeHeaderText(value: string): string {
-  return `=?utf-8?B?${Buffer.from(value, "utf8").toString("base64")}?=`
+/** Longest encoded-word RFC 2047 allows, delimiters included. */
+const ENCODED_WORD_MAX = 75
+const ENCODED_WORD_OVERHEAD = "=?utf-8?B??=".length
+/** Source bytes per word: base64 grows 4/3 and must stay a whole number of 4-char groups. */
+const BYTES_PER_WORD = Math.floor((ENCODED_WORD_MAX - ENCODED_WORD_OVERHEAD) / 4) * 3
+
+/**
+ * RFC 2047 encoded-words for any UTF-8 header text: each at most 75 characters,
+ * split only on character boundaries, joined with a folding CRLF + space.
+ */
+export function encodeHeaderText(value: string): string {
+  const words: string[] = []
+  let chunk = ""
+  let chunkBytes = 0
+  for (const char of value) {
+    const bytes = Buffer.byteLength(char, "utf8")
+    if (chunkBytes + bytes > BYTES_PER_WORD) {
+      words.push(chunk)
+      chunk = ""
+      chunkBytes = 0
+    }
+    chunk += char
+    chunkBytes += bytes
+  }
+  if (chunk !== "") words.push(chunk)
+  return words.map((w) => `=?utf-8?B?${Buffer.from(w, "utf8").toString("base64")}?=`).join("\r\n ")
 }
 
 function base64Body(value: string): string {
