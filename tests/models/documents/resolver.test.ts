@@ -285,6 +285,49 @@ test("a rerun requested while the cut pass is in flight does not loop into a sec
   assert.equal(passes, 1, "the aborted drain does not loop into a rerun")
 })
 
+/** How long a test waits for a drain that must settle by itself before it calls it hung. Far above any ceiling used here. */
+const SETTLE_WITHIN_MS = 5_000
+
+/** "settled" when `work` ends within SETTLE_WITHIN_MS, "hung" otherwise; never throws, never leaves a timer. */
+async function settlement(work: Promise<unknown>): Promise<"settled" | "hung"> {
+  let timer: NodeJS.Timeout | undefined
+  const hung = new Promise<"hung">((resolve) => {
+    timer = setTimeout(() => resolve("hung"), SETTLE_WITHIN_MS)
+  })
+  try {
+    return await Promise.race([work.then(() => "settled" as const, () => "settled" as const), hung])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+test("the ceiling covers the whole drain: a rerun requested meanwhile does not restart the clock", async () => {
+  const a = ARK(11)
+  const project = await freshProject("resolver-ceiling-rerun-clock", [a])
+  // A real, short ceiling and a BnF call that asks for a rerun and then hangs
+  // until the drain is cut: a drain that restarted its clock on each rerun
+  // would keep issuing passes. Nothing here depends on where the 30 ms lands:
+  // the first pass is cut wherever the ceiling falls, and one pass at most
+  // ever reaches the BnF call. The stub stops a runaway drain after 3 passes
+  // through the caller's signal, so a regression fails the assert, not the run.
+  const runaway = new AbortController()
+  let passes = 0
+  const slow = (signal: AbortSignal): DocumentResolveClient => ({
+    resolveArks: () => {
+      passes++
+      if (passes >= 3) runaway.abort()
+      return new Promise((_, reject) => {
+        if (signal.aborted) return reject(signal.reason)
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+        void resolvePendingForProject(project.id)
+      })
+    },
+  })
+  const drain = resolvePendingForProject(project.id, { client: slow, maxDrainMs: 30, signal: runaway.signal })
+  assert.equal(await settlement(drain), "settled", "the drain outlived its ceiling")
+  assert.ok(passes <= 1, `a rerun restarted the clock: ${passes} passes reached the BnF call`)
+})
+
 test("a real wall-clock ceiling stops a hanging drain: the row stays pending, no attempt is spent", async () => {
   const a = ARK(10)
   const project = await freshProject("resolver-ceiling-timer", [a])
