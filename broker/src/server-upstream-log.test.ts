@@ -175,6 +175,16 @@ test("a body-read failure whose message holds credentials: 500 body is fixed tex
     failRead.mock.restore();
   }
   assert.deepEqual(lines.map((l) => l.event), ["upstream_error", "broker_error"]);
+  const line = only();
+  assert.equal(line.outcome, "body_error");
+  assert.equal(line.upstream_status, 200);
+  assert.equal(line.error_kind, "Error");
+  assert.deepEqual(Object.keys(line).sort(), ["bucket", "error_kind", "event", "latency_ms", "level", "outcome", "retried", "ts", "upstream_host", "upstream_status"]);
+  assertIsoTs(line);
+  const brokerError = lines[1];
+  assert.ok(brokerError);
+  assert.deepEqual(Object.keys(brokerError).sort(), ["error_kind", "event", "level", "ts"]);
+  assertIsoTs(brokerError);
   assertNoLeak(JSON.stringify(lines));
 });
 
@@ -186,6 +196,10 @@ test("a truncated upstream body: 502 body is fixed text", async () => {
   const res = await fetchViaBroker("/xtrunc");
   assert.equal(res.status, 502);
   assert.equal(await res.text(), "upstream_body_truncated");
+  const line = only();
+  assert.equal(line.outcome, "truncated_body");
+  assert.equal(line.upstream_status, 200);
+  assert.equal(line.error_kind, undefined);
 });
 
 test("an upstream 429 emits exactly one line, identifiable by status", async () => {

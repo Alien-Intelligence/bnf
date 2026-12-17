@@ -297,7 +297,6 @@ async function handleFetch(req: IncomingMessage, res: ServerResponse): Promise<v
     logEvent("warn", "bucket_frozen", { reason: "upstream_403", bucket: plan.penalize, upstream_host: target.host, frozen_until: new Date(until).toISOString() });
     note = "freeze_403";
   }
-  log(upstream.status, note, waitMs, fetchMs, retryAfter);
 
   const upstreamError = (outcome: UpstreamOutcome, errorKind?: string): void =>
     logUpstreamError({ outcome, upstream_status: upstream.status, bucket: plan.label, upstream_host: target.host, latency_ms: fetchMs, retried: reminted, ...(errorKind === undefined ? {} : { error_kind: errorKind }) });
@@ -307,7 +306,9 @@ async function handleFetch(req: IncomingMessage, res: ServerResponse): Promise<v
     bytes = Buffer.from(await upstream.arrayBuffer());
   } catch (e) {
     // The caller still gets the 500 from the top-level handler; this adds the
-    // alertable line it would otherwise lack.
+    // alertable line it would otherwise lack, and the one /calls.csv row
+    // records that 500, not the upstream status the caller never saw.
+    log(500, "body_error", waitMs, fetchMs, retryAfter);
     upstreamError("body_error", e instanceof Error ? e.name : "unknown");
     throw e;
   }
@@ -328,6 +329,7 @@ async function handleFetch(req: IncomingMessage, res: ServerResponse): Promise<v
     upstreamError("truncated_body");
     return send(res, 502, "text/plain", UPSTREAM_BODY_TRUNCATED_BODY);
   }
+  log(upstream.status, note, waitMs, fetchMs, retryAfter);
   if (upstream.status < 200 || upstream.status >= 300) upstreamError("http_status");
   const ct = upstream.headers.get("content-type") ?? "application/octet-stream";
   send(res, upstream.status, ct, bytes, retryAfter);
