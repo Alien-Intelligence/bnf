@@ -11,6 +11,7 @@ import { prisma } from "@/lib/db"
 import { Prisma, type User } from "@/lib/generated/prisma/client"
 import {
   OrganizationService,
+  OrganizationPlatformOrgTakenError,
   OrganizationSlugTakenError,
   UnknownOrganizationFeatureError,
 } from "@/models/organizations/service"
@@ -30,6 +31,12 @@ const UNKNOWN_FEATURE = "free_lunch" as OrganizationFeatureName
 
 let admin: User
 const orgIds: string[] = []
+
+let nextPlatformOrgId = 1000
+/** A platform org id no other test uses: platform_org_id is unique across the table. */
+function platformOrgId(): string {
+  return String(nextPlatformOrgId++)
+}
 
 const LATER = new Date("2027-06-01T00:00:00.000Z")
 
@@ -81,14 +88,16 @@ test("a trial org with a platform org is refused by the CHECK", async () => {
 })
 
 test("paid with a platform org, trial without, and pilot either way are accepted", async () => {
-  const paid = await freshOrg({ plan: ORGANIZATION_PLAN.PAID, platformOrgId: "42", periodAnchor: LATER })
+  const paidId = platformOrgId()
+  const billedId = platformOrgId()
+  const paid = await freshOrg({ plan: ORGANIZATION_PLAN.PAID, platformOrgId: paidId, periodAnchor: LATER })
   const trial = await freshOrg({ plan: ORGANIZATION_PLAN.TRIAL, trialEndsAt: LATER })
   const pilotBare = await freshOrg({ plan: ORGANIZATION_PLAN.PILOT })
-  const pilotBilled = await freshOrg({ plan: ORGANIZATION_PLAN.PILOT, platformOrgId: "43" })
-  assert.equal(paid.platformOrgId, "42")
+  const pilotBilled = await freshOrg({ plan: ORGANIZATION_PLAN.PILOT, platformOrgId: billedId })
+  assert.equal(paid.platformOrgId, paidId)
   assert.equal(trial.platformOrgId, null)
   assert.equal(pilotBare.platformOrgId, null)
-  assert.equal(pilotBilled.platformOrgId, "43")
+  assert.equal(pilotBilled.platformOrgId, billedId)
 })
 
 test("the database refuses a plan or a status outside the enums", async () => {
@@ -190,8 +199,9 @@ test("a non-null platform_org_id must be a positive integer written as text: '',
       `platform_org_id ${JSON.stringify(bad)} must be refused`,
     )
   }
-  const ok = await freshOrg({ plan: ORGANIZATION_PLAN.PILOT, platformOrgId: "1234" })
-  assert.equal(ok.platformOrgId, "1234")
+  const id = platformOrgId()
+  const ok = await freshOrg({ plan: ORGANIZATION_PLAN.PILOT, platformOrgId: id })
+  assert.equal(ok.platformOrgId, id)
 })
 
 test("the create schema refuses a platform org id that is not a positive integer", () => {
@@ -231,7 +241,7 @@ test("a paid org needs period_anchor: refused at insert and at update by the CHE
     ),
     violatesCheck("organization_paid_needs_anchor_check"),
   )
-  const paid = await freshOrg({ plan: ORGANIZATION_PLAN.PAID, platformOrgId: "42", periodAnchor: LATER })
+  const paid = await freshOrg({ plan: ORGANIZATION_PLAN.PAID, platformOrgId: platformOrgId(), periodAnchor: LATER })
   await assert.rejects(
     prisma.$executeRaw`UPDATE "organization" SET "period_anchor" = NULL WHERE "id" = ${paid.id}`,
     violatesCheck("organization_paid_needs_anchor_check"),
@@ -253,4 +263,29 @@ test("OrganizationPolicy.manage is true for an admin and false for every other r
       `role ${role}`,
     )
   }
+})
+
+test("one org per platform org: a second org with the same platform org id is refused by the database and by the service", async () => {
+  const taken = platformOrgId()
+  const first = await freshOrg({ plan: ORGANIZATION_PLAN.PILOT, platformOrgId: taken })
+  await assert.rejects(
+    prisma.organization.create({
+      data: { ...orgInput({ plan: ORGANIZATION_PLAN.PILOT }), platformOrgId: first.platformOrgId },
+    }),
+    (error: unknown) => error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002",
+  )
+  await assert.rejects(
+    OrganizationService.create(orgInput({ plan: ORGANIZATION_PLAN.PILOT, platformOrgId: taken })),
+    (error: unknown) => error instanceof OrganizationPlatformOrgTakenError && error.platformOrgId === taken,
+  )
+})
+
+test("many orgs without a platform org coexist (unique ignores NULL), and a taken slug is still a slug error", async () => {
+  await freshOrg({ plan: ORGANIZATION_PLAN.PILOT })
+  await freshOrg({ plan: ORGANIZATION_PLAN.PILOT })
+  const org = await freshOrg({ plan: ORGANIZATION_PLAN.PILOT, platformOrgId: platformOrgId() })
+  await assert.rejects(
+    OrganizationService.create(orgInput({ slug: org.slug, platformOrgId: platformOrgId() })),
+    OrganizationSlugTakenError,
+  )
 })

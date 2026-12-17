@@ -19,6 +19,14 @@ export class OrganizationSlugTakenError extends Error {
   }
 }
 
+/** Thrown when a platform organization already backs another organization. */
+export class OrganizationPlatformOrgTakenError extends Error {
+  constructor(readonly platformOrgId: string) {
+    super(`L'organisation plateforme « ${platformOrgId} » est déjà rattachée à une organisation.`)
+    this.name = "OrganizationPlatformOrgTakenError"
+  }
+}
+
 /** Thrown when a feature name is not one of ORGANIZATION_FEATURE. */
 export class UnknownOrganizationFeatureError extends Error {
   constructor(readonly feature: string) {
@@ -38,8 +46,19 @@ function isFeatureName(feature: string): feature is OrganizationFeatureName {
   return FEATURE_NAMES.has(feature)
 }
 
-function isUniqueViolation(error: unknown): boolean {
+function isUniqueViolation(error: unknown): error is Prisma.PrismaClientKnownRequestError {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002"
+}
+
+/**
+ * Whether a unique violation hit the given column. The driver adapter reports
+ * the violated constraint's columns in `meta.driverAdapterError.cause.constraint.fields`.
+ */
+function violatesColumn(error: Prisma.PrismaClientKnownRequestError, column: string): boolean {
+  const adapterError = (error.meta as { driverAdapterError?: { cause?: { constraint?: { fields?: unknown } } } } | undefined)
+    ?.driverAdapterError
+  const fields = adapterError?.cause?.constraint?.fields
+  return Array.isArray(fields) && fields.includes(column)
 }
 
 export class OrganizationService {
@@ -52,7 +71,12 @@ export class OrganizationService {
     try {
       return await prisma.organization.create({ data: input })
     } catch (error) {
-      if (isUniqueViolation(error)) throw new OrganizationSlugTakenError(input.slug)
+      if (isUniqueViolation(error)) {
+        if (input.platformOrgId !== null && violatesColumn(error, "platform_org_id")) {
+          throw new OrganizationPlatformOrgTakenError(input.platformOrgId)
+        }
+        throw new OrganizationSlugTakenError(input.slug)
+      }
       throw error
     }
   }

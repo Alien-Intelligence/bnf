@@ -29,6 +29,9 @@ CREATE TABLE "organization_feature" (
 CREATE UNIQUE INDEX "organization_slug_key" ON "organization"("slug");
 
 -- CreateIndex
+CREATE UNIQUE INDEX "organization_platform_org_id_key" ON "organization"("platform_org_id");
+
+-- CreateIndex
 CREATE INDEX "organization_feature_granted_by_id_idx" ON "organization_feature"("granted_by_id");
 
 -- AddForeignKey

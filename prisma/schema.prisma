@@ -888,7 +888,7 @@ model Organization {
   // text although it is an integer serial in the web-app: it is an opaque
   // cross-service reference, never computed on, and the CHECK keeps it a
   // positive integer.
-  platformOrgId String?   @map("platform_org_id")
+  platformOrgId String?   @unique @map("platform_org_id")
   // The conversion date (trial/pilot -> paid): anchors the billing period.
   periodAnchor  DateTime? @map("period_anchor")
   createdAt     DateTime  @default(now()) @map("created_at")
