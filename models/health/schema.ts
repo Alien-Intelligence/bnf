@@ -89,3 +89,9 @@ export function laneStatus(tally: LaneTally): HealthStatus {
   if (tally.ok > 0) return "orange"
   return "red"
 }
+
+/** GET /api/livez — the process is up and its event loop answers. */
+export type LivenessStatus = { status: "ok" }
+
+/** GET /api/readyz — the app can serve: its database answers `SELECT 1` in time. */
+export type ReadinessStatus = { status: "ready" } | { status: "unavailable" }

@@ -39,22 +39,51 @@ resources:
     # and research, heading for an OOM kill of the only replica.
     memory: 4Gi
 
-# App boots at root `/`; the locale middleware 307-redirects, which counts as a
-# probe success (k8s treats any 2xx/3xx as healthy).
+# Probes target the unauthenticated routes (app/api/livez, app/api/readyz), not `/`:
+# `/` renders through the locale middleware and the auth layer, so a probe on it
+# measures far more than "the process is alive" and 307s on any path change.
+#
+#   startup   /api/livez — the container's entrypoint waits for Postgres and runs
+#             `prisma migrate deploy` BEFORE the server listens. Worst-case wait
+#             against a host that answers nothing: 60 x 2 s pg_isready + 59 x 1 s
+#             sleep = 179 s (docker/entrypoint.sh). The startup probe owns the whole
+#             window (5 s x 60 = 300 s), which leaves 300 - 179 = 121 s for the
+#             migrations and the server's boot,
+#             so liveness needs no initialDelay guess and
+#             a slow migration is not killed by it. Livez, not readyz: the entrypoint
+#             already gates on the database.
+#   liveness  /api/livez — touches no dependency: a database outage must never
+#             restart the pod.
+#   readiness /api/readyz — `SELECT 1` bounded by config.readinessDbTimeoutMs; 503
+#             pulls the pod out of the Service without restarting it. The probe's
+#             timeoutSeconds must exceed that bound (the chart refuses to render
+#             otherwise — see configmap.yaml).
+#
+# The paths are values (startupProbe/livenessProbe/readinessProbe .httpGet.path) and
+# the templates render exactly what is set. An environment that still runs an app
+# image that predates these routes (no /api/livez, no /api/readyz) overrides all three to `/`
+# (the locale middleware 307s, which counts as success) until it is promoted.
+# READINESS_DB_TIMEOUT_MS (config.readinessDbTimeoutMs) is ignored by 0.20.x images.
+startupProbe:
+  httpGet:
+    path: /api/livez
+    port: 3000
+  periodSeconds: 5
+  timeoutSeconds: 3
+  failureThreshold: 60
+
 livenessProbe:
   httpGet:
-    path: /
+    path: /api/livez
     port: 3000
-  initialDelaySeconds: 30
   periodSeconds: 10
   timeoutSeconds: 5
   failureThreshold: 3
 
 readinessProbe:
   httpGet:
-    path: /
+    path: /api/readyz
     port: 3000
-  initialDelaySeconds: 10
   periodSeconds: 5
   timeoutSeconds: 3
   failureThreshold: 3
@@ -64,6 +93,11 @@ config:
   # it; APP_URL is the base for cluster-callback URLs (overridden in-cluster by
   # WORKER_CALLBACK_BASE_URL, set automatically — see configmap.yaml).
   publicUrl: https://bnf.demo.alien.club
+
+  # Wall-clock bound (ms) on GET /api/readyz's `SELECT 1` (app env
+  # READINESS_DB_TIMEOUT_MS). Must stay under readinessProbe.timeoutSeconds, or
+  # kubelet times out before the route can answer 503.
+  readinessDbTimeoutMs: 2000
 
   # Ingest path + research RAG path. "real" routes ingestion to the bundled
   # worker (WORKER_RUNNER_URL) and RAG to the data-cluster MCP. "fake" uses the
@@ -94,6 +128,32 @@ config:
     issuesRpm: 47       # date-périodique: 50/min
     grapheRpm: 47       # data.bnf.fr SPARQL (graphe): 50/min
     maxWaitMs: 15000    # bounded wait before a call is shed with « quota saturé »; 1..60000 (checked at render and at boot)
+
+  # Monthly usage push to the Alien platform (WP16). Rendered as the app's
+  # BNF_BILLING JSON (lib/env.ts parses it strictly at boot). EVERY key is
+  # required — no defaults; a missing key fails the render naming it.
+  #   pushEnabled      true → PLATFORM_USAGE_REPORT_TOKEN is pulled into -app-creds
+  #                    and the app refuses to boot without it; false → no token.
+  #   platformApiUrl   https URL of the platform API the push calls. No chart
+  #                    default: the render fails until the environment sets it.
+  #   pushStartHourUtc integer 0..23, UTC hour the monthly push starts.
+  #   requestTimeoutMs integer 1..120000, timeout of every platform call.
+  billing:
+    pushEnabled: false
+    platformApiUrl: null   # no default: each environment sets its platform API URL (values-<env>.yaml or --set)
+    pushStartHourUtc: 3
+    requestTimeoutMs: 30000
+  # Transactional email (lib/mail): Gmail API, service account with domain-wide
+  # delegation. All keys required (rendered into BNF_MAIL). delegatedUser is the
+  # Workspace user the service account impersonates; senderAddress must be it or
+  # one of its aliases. sendTimeoutMs: 1..60000. The key itself is the secret
+  # property below (MAIL_SERVICE_ACCOUNT_KEY).
+  mail:
+    senderAddress: noreply@alien.club
+    senderName: Alien Intelligence × BnF
+    replyTo: noreply@alien.club
+    delegatedUser: noreply@alien.club
+    sendTimeoutMs: 15000
 
   # Data-cluster MCP — research RAG (Rechercher), required when clusterMode=real.
   # The research agent's rag_query tool queries this over dataset `bnf-<projectId>`.
@@ -263,6 +323,10 @@ worker:
     # fails the app job on its own ~30min ceiling, so this is well past that
     # (dead-callback give-up item, ai-memories/tech/repos/bnf/ingest-hardening).
     reconcilerMaxCallbackFailures: "120"
+    # Cadence of the `queue_depth` log event, which is also the worker heartbeat
+    # (worker-v2/src/live/queue-depth.ts). The worker-silent alert window is built
+    # on it: change both together.
+    queueDepthIntervalMs: "60000"
     # Per-folio fetch timeout (ms). 135s sits just ABOVE the broker's 120s upstream
     # timeout so the broker's own classifiable timeout fires first, instead of the
     # worker aborting the broker mid-flight (which logged opaque "operation was
@@ -529,14 +593,23 @@ secrets:
   scalewaySecretName: bnf-demo-prod
 
   # --- App credentials ---
+  # Session-signing key and ingest-callback HMAC key. Both are required and have
+  # no generated fallback: seed them in the Scaleway secret before first deploy.
+  # Rotating either invalidates all sessions / in-flight ingest jobs.
+  betterAuthSecretProperty: BETTER_AUTH_SECRET
+  jobCallbackSecretProperty: JOB_CALLBACK_SECRET
   anthropicApiKeyProperty: ANTHROPIC_API_KEY
   bnfMcpTokenProperty: BNF_MCP_TOKEN
   # data-cluster bearer (RAG via datacluster MCP); shared with the worker.
   clusterBearerTokenProperty: CLUSTER_BEARER_TOKEN
+  # Gmail service account key JSON (lib/mail), env MAIL_SERVICE_ACCOUNT_KEY.
+  mailServiceAccountKeyProperty: MAIL_SERVICE_ACCOUNT_KEY
   # Optional — only consumed if config.langfusePublicKey is set.
   langfuseSecretKeyProperty: LANGFUSE_SECRET_KEY
   # OpenRouter API key — only pulled when config.agentProvider == "openrouter".
   openrouterApiKeyProperty: OPENROUTER_API_KEY
+  # Platform usage-report token — only pulled when config.billing.pushEnabled is true.
+  platformUsageReportTokenProperty: PLATFORM_USAGE_REPORT_TOKEN
 
   # --- Alien Auth (Authentik) SSO credentials ---
   # The `demo-bnf` application's AUTHENTIK_CLIENT_ID / AUTHENTIK_CLIENT_SECRET,
@@ -562,6 +635,10 @@ secrets:
 podAnnotations:
   # OTel Node.js auto-instrumentation sidecar (Instrumentation CR in signoz ns).
   instrumentation.opentelemetry.io/inject-nodejs: "signoz/signoz-instrumentation"
+
+# Pod annotations for the worker and broker pods (empty by default).
+workerPodAnnotations: {}
+brokerPodAnnotations: {}
 
 securityContext:
   runAsNonRoot: true

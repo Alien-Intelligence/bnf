@@ -89,6 +89,7 @@ test("loadConfigFrom: every knob defaults when unset, and a required var missing
   const cfg = loadConfigFrom(REQUIRED_ENV);
   assert.equal(cfg.httpPort, 7777);
   assert.equal(cfg.reconcilerIntervalMs, 60_000);
+  assert.equal(cfg.queueDepthIntervalMs, 60_000);
   assert.equal(cfg.failRatio, 0.25);
   assert.equal(cfg.s3Prefix, "v2/");
   const { DATABASE_URL: _db, ...noDb } = REQUIRED_ENV;
@@ -104,6 +105,7 @@ test("loadConfigFrom: ONE rule for every numeric knob — zero, negative, fracti
     "REGISTER_CONCURRENCY",
     "RECONCILER_INTERVAL_MS",
     "RECONCILER_MAX_REQUEUES",
+    "QUEUE_DEPTH_INTERVAL_MS",
     "WORKER_HTTP_PORT",
   ]) {
     for (const bad of ["0", "-1", "1.5", "twelve"]) {

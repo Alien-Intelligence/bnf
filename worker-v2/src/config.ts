@@ -225,6 +225,13 @@ export interface WorkerConfig {
    * give-up item, ai-memories/tech/repos/bnf/ingest-hardening.
    */
   reconcilerMaxCallbackFailures: number;
+  /**
+   * QUEUE_DEPTH_INTERVAL_MS — cadence (ms) of the `queue_depth` log event
+   * (live/queue-depth.ts), which doubles as the worker heartbeat: the "worker
+   * silent" alert fires when it is absent for several intervals. 60s: one cheap
+   * count per queue a minute. Changing it means changing that alert's window.
+   */
+  queueDepthIntervalMs: number;
   /** The OCR-quality backfill knobs — see OcrBackfillConfig / loadOcrBackfillConfig. */
   ocrBackfill: OcrBackfillConfig;
 }
@@ -545,6 +552,7 @@ export const CONFIG_DEFAULTS = {
   reconcilerIntervalMs: 60_000,
   reconcilerMaxRequeues: 3,
   reconcilerMaxCallbackFailures: 120,
+  queueDepthIntervalMs: 60_000,
 } as const;
 
 /** The whole worker config from `env`, validated. Pure, so it is unit-tested. */
@@ -581,6 +589,7 @@ export function loadConfigFrom(env: Env): WorkerConfig {
     reconcilerIntervalMs: positiveIntFrom(env, "RECONCILER_INTERVAL_MS", CONFIG_DEFAULTS.reconcilerIntervalMs),
     reconcilerMaxRequeues: positiveIntFrom(env, "RECONCILER_MAX_REQUEUES", CONFIG_DEFAULTS.reconcilerMaxRequeues),
     reconcilerMaxCallbackFailures: positiveIntFrom(env, "RECONCILER_MAX_CALLBACK_FAILURES", CONFIG_DEFAULTS.reconcilerMaxCallbackFailures),
+    queueDepthIntervalMs: positiveIntFrom(env, "QUEUE_DEPTH_INTERVAL_MS", CONFIG_DEFAULTS.queueDepthIntervalMs),
     ocrBackfill: loadOcrBackfillConfig(env),
   };
 }

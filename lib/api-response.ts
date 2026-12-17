@@ -38,3 +38,8 @@ export function conflict(message = "Conflict"): Response {
 export function unprocessable(message: string, issues?: unknown): Response {
   return Response.json({ error: message, issues }, { status: 422 })
 }
+
+/** 503 with a caller-chosen JSON body (the readiness route's "not ready" answer). */
+export function serviceUnavailable<T>(data: T): Response {
+  return Response.json(data, { status: 503 })
+}

@@ -140,6 +140,14 @@ function expectRedirect(name: string, got: { status: number; location: string | 
   check(name, ok, `expected ${REDIRECT_STATUS} → ${expected}, got ${got.status} → ${got.location ?? "(no location)"}`)
 }
 
+/** The landing's French headline: what an anonymous `/` renders (messages/fr.json). */
+const LANDING_TITLE = fr.landing.hero.title
+
+async function expectLanding(name: string, got: { status: number; text: () => Promise<string> }): Promise<void> {
+  const html = got.status === 200 ? await got.text() : ""
+  check(name, got.status === 200 && html.includes(LANDING_TITLE), `status=${got.status} headline=${html.includes(LANDING_TITLE)}`)
+}
+
 /** The sign-out response as the client reads it (SignOutResult). */
 const signOutBodySchema = z.object({ redirectTo: z.string(), ssoLogout: z.string() })
 
@@ -230,7 +238,7 @@ async function signOutRoundTrip(account: Account): Promise<void> {
   // 15–17. The old cookie is dead everywhere.
   const after = await api(PROJECTS_ENDPOINT, cookie)
   check("15. GET /api/projects with the OLD cookie → 401", after.status === 401, `status=${after.status}`)
-  expectRedirect("16. GET / with the old cookie → /sign-in", await page(ROUTES.root, cookie), ROUTES.signIn)
+  await expectLanding("16. GET / with the old cookie → the public landing (200, not a redirect)", await page(ROUTES.root, cookie))
   const again = await api(AUTH_ENDPOINT.SIGN_OUT, cookie, { method: "POST", body: JSON.stringify({ locale: DEFAULT_LOCALE }) })
   check("17. POST /api/sign-out with the old cookie → 401 (idempotent)", again.status === 401, `status=${again.status}`)
 
@@ -325,7 +333,7 @@ async function main(): Promise<void> {
         )
       }
       expectRedirect("6b. GET /sign-up signed in → /projects", await page(ROUTES.signUp, cookie), ROUTES.projects)
-      expectRedirect("7. GET / signed out → /sign-in", await page(ROUTES.root, null), ROUTES.signIn)
+      await expectLanding("7. GET / signed out → the public landing (200, not a redirect)", await page(ROUTES.root, null))
       expectRedirect(
         `8. GET /${OTHER_LOCALE}/projects signed out → /${OTHER_LOCALE}/sign-in?next=/projects (with next)`,
         await page(localePrefixedPath(ROUTES.projects, OTHER_LOCALE), null),

@@ -21,7 +21,9 @@ cp .env.example .env.local
 #   BETTER_AUTH_SECRET — generate with `openssl rand -hex 32`
 #   ANTHROPIC_API_KEY — your Anthropic key
 #   BNF_MCP_TOKEN — request from the Alien platform team
-# (DATABASE_URL, BETTER_AUTH_URL, BNF_MCP_URL ship with usable defaults.)
+#   MAIL_SERVICE_ACCOUNT_KEY — Gmail service account key JSON (the example holds a
+#     placeholder so the app boots; sends fail until it is the real key)
+# (DATABASE_URL, BETTER_AUTH_URL, BNF_MCP_URL, BNF_MAIL ship with usable defaults.)
 ```
 
 ### 3. Install + migrate + seed

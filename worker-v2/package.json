@@ -1,5 +1,6 @@
 {
   "name": "bnf-ingest-v2",
+  "version": "0.20.6",
   "private": true,
   "type": "module",
   "description": "BnF ingest worker V2 — staged dataflow pipeline of durable buckets.",

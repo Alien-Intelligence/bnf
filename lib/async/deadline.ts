@@ -7,7 +7,11 @@
 
 /** The deadline passed, or the caller's signal aborted, before the work settled. */
 export class DeadlineExceededError extends Error {
-  constructor(label: string, reason: "timeout" | "aborted", ms: number) {
+  constructor(
+    label: string,
+    readonly reason: "timeout" | "aborted",
+    ms: number,
+  ) {
     super(
       reason === "timeout"
         ? `${label}: no answer within ${ms} ms`

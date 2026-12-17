@@ -38,6 +38,31 @@ import { OCR_CORRECTION_MARKING_MODE } from "@/models/notes/schema"
 import type { OcrCorrectionMarking } from "@/models/notes/schema"
 
 // ---------------------------------------------------------------------------
+// Public documentation (app/[locale]/docs, content/docs/<locale>/<slug>.md).
+// The slug list is the ONLY thing that decides which pages exist: the route,
+// the static params, the index and the parity test all read it, and nothing
+// ever turns a URL segment into a file name without passing `isDocSlug`.
+// ---------------------------------------------------------------------------
+
+/** Documentation pages in reading order; the file name is `<slug>.md`. */
+export const DOC_SLUGS = [
+  "getting-started",
+  "three-steps",
+  "inventaire",
+  "synthese-sourcee",
+  "press",
+  "sharing",
+] as const
+export type DocSlug = (typeof DOC_SLUGS)[number]
+
+export function isDocSlug(value: string): value is DocSlug {
+  return (DOC_SLUGS as readonly string[]).includes(value)
+}
+
+/** Repo-relative directory holding the per-locale markdown: `<dir>/<locale>/<slug>.md`. */
+export const DOCS_CONTENT_DIR = "content/docs"
+
+// ---------------------------------------------------------------------------
 // Routes — single source of truth for in-app navigation paths.
 // Locale prefix is handled by next-intl's <Link>; these are locale-agnostic.
 // ---------------------------------------------------------------------------
@@ -62,10 +87,58 @@ export const ROUTES = {
   adminProjects: "/admin/projects",
   signIn: "/sign-in",
   signUp: "/sign-up",
+  /** Public user documentation (app/[locale]/docs). */
+  docs: "/docs",
+  doc: (slug: DocSlug) => `/docs/${slug}`,
   forgotPassword: "/forgot-password",
-  /** The site root: the session-aware entry page (app/[locale]/page.tsx). */
+  /** The landing's Open Graph card (app/[locale]/(marketing)/og/route.tsx), one per locale. */
+  ogImage: "/og",
+  /** The public demo request page (WP18.3). */
+  demo: "/demo",
+  /** The site root: the public landing for anonymous visitors, /projects for signed-in ones. */
   root: "/",
 } as const
+
+/** Public pages crawlers may index, in the default locale's form. Feeds the sitemap and robots allow-list. */
+export const PUBLIC_ROUTES = [ROUTES.root] as const
+
+/**
+ * Path prefixes crawlers must not visit: the workspace, the admin console, the
+ * auth pages and the API. Each is disallowed in every locale form by app/robots.ts.
+ */
+export const ROBOTS_DISALLOWED_ROUTES = [
+  ROUTES.projects,
+  ROUTES.admin,
+  ROUTES.signIn,
+  ROUTES.signUp,
+  ROUTES.forgotPassword,
+  "/api/",
+] as const
+
+/**
+ * The landing's explainer video (WP18.2 delivers it: an MP4 on object storage
+ * with one WebVTT captions track per locale). `null` renders the placeholder
+ * region; setting it makes the same slot play the file. No third-party player.
+ */
+export type LandingVideo = {
+  src: string
+  captions: readonly { locale: (typeof APP_LOCALES)[number]; src: string }[]
+}
+export const LANDING_VIDEO: LandingVideo | null = null
+/** The id of the video region, the hero's "watch the video" link target. */
+export const LANDING_VIDEO_ANCHOR = "video"
+
+/** The audiences the landing names; each is a key under `landing.audience.items`. */
+export const LANDING_AUDIENCES = ["researchers", "librarians", "teams"] as const
+
+/** Open Graph `og:locale` (language_TERRITORY) for each app locale. */
+export const OG_LOCALE = { fr: "fr_FR", en: "en_GB" } as const satisfies Record<(typeof APP_LOCALES)[number], string>
+
+/** hreflang value for "any other language"; points at the default locale's page. */
+export const HREFLANG_DEFAULT = "x-default"
+
+/** Open Graph card size (px): the 1.91:1 ratio social networks crop to. */
+export const OG_IMAGE_SIZE = { width: 1200, height: 630 } as const
 
 /**
  * The admin console tabs, in order. The admin tab-nav derives its sequence from

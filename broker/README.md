@@ -74,6 +74,29 @@ The broker tells callers how long to back off.
 - When the broker sheds a request itself (a bucket of the plan cannot grant a token within `BNF_ACQUIRE_MAX_WAIT_MS`, or is frozen by an earlier 429/403), the 429 carries `Retry-After` in whole seconds: the time until that bucket can serve a token (refill deficit or remaining freeze), rounded up, never below 1.
 - No header when the upstream sent none and the request was not shed.
 
+## Logs
+
+Every non-2xx upstream outcome of `POST /fetch` emits exactly one `upstream_error` JSON line on stdout (the same `{level, event, ...}` shape as worker-v2); a 2xx emits none. A SigNoz alert counts `event=upstream_error AND upstream_status=429` for the BnF 429 rate.
+
+```json
+{"level":"error","event":"upstream_error","ts":"2026-12-17T14:53:31.167Z","outcome":"http_status","upstream_status":429,"bucket":"external","upstream_host":"gallica.bnf.fr","latency_ms":45,"retried":false}
+```
+
+- `outcome`: `http_status` (non-2xx answer), `timeout` (no answer within `BNF_UPSTREAM_TIMEOUT_MS`), `network_error` (no HTTP response), `token_error` (OAuth mint failed, nothing sent), `truncated_body` (body shorter than the declared content-length), `body_error` (body read failed).
+- `upstream_status`: the HTTP status, or `0` when no response arrived. `error_kind` (error class or network code, never the message) is added on transport failures.
+- `bucket`: the route's most specific bucket; `retried`: true after a 401 → fresh token → one retry (the line describes the retry's outcome); `latency_ms`: upstream time, excluding the bucket wait.
+- `level` is `error` for 429, 5xx and transport failures, `warn` for other non-2xx statuses.
+- A request the broker sheds itself (a bucket is empty or frozen; nothing is sent upstream) emits one `shed` line, a separate event so the upstream-429 alert stays upstream-only. It also stays in `/calls.csv` as note `shed`.
+
+```json
+{"level":"warn","event":"shed","ts":"2026-12-17T15:15:06.857Z","bucket":"external","shed_by":"external","retry_after_ms":120000}
+```
+
+  `bucket`: the route's most specific bucket; `shed_by`: the bucket of the plan that refused (can be `global`); `retry_after_ms`: the `Retry-After` the broker answered with (whole seconds, at least 1 s, in ms).
+- Operational events, all JSON on stdout, no plain-text console output: `listening` (port, `api_host`, `caps_rpm_burst`), `token_remint` (a 401 triggered a fresh token and one retry; `bucket`, `upstream_host`), `bucket_frozen` (`reason` `upstream_429` or `upstream_403`, `bucket`, `upstream_host`, `frozen_until` ISO-8601), `unclassified_path` (a partner-API path outside every known API was rejected with 403; `upstream_host`, `path`), `broker_error` (an unexpected failure answered 500; `error_kind` only).
+- What is never logged: a query string, userinfo, credential or error message, on any line. Only the host appears, with one exception: `unclassified_path` carries the request's path (no query), because the path is the diagnosis of a client that grew a new endpoint.
+- Response bodies of the 5xx the broker generates are fixed strings, never error text: `upstream_unavailable` (502, token or network failure or timeout), `upstream_body_truncated` (502), `broker_error` (500). The cause is in the log line.
+
 ## Raising a quota
 
 When BnF raises a quota, it is a values change and a `helm upgrade` — no code change:

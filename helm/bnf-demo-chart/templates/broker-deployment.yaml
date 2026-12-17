@@ -34,6 +34,9 @@ spec:
     metadata:
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/broker-configmap.yaml") . | sha256sum }}
+        {{- with .Values.brokerPodAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       labels:
         {{- include "bnf-demo.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: broker

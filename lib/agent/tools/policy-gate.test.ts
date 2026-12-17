@@ -174,6 +174,9 @@ before(async () => {
   readerRow = await createTestUser()
   const group = await GroupService.create(`TEST policy gate ${randomUUID()}`)
   groupId = group.id
+  // The sharer must belong to the group they share into; the PolicyUser below
+  // keeps empty groupIds so the owner is still tested as owner, not as a member.
+  await GroupService.addMemberByEmail(groupId, ownerRow.email)
   owner = { ...ownerRow, groupIds: [] }
   reader = { ...readerRow, groupIds: [groupId] }
 

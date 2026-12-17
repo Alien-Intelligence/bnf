@@ -51,6 +51,10 @@ ENV BETTER_AUTH_URL=http://localhost:3000
 ENV ANTHROPIC_API_KEY=build-time-placeholder
 ENV APP_URL=http://localhost:3000
 ENV BNF_API_BASE_URL=http://localhost:3000
+ENV BNF_BILLING='{"pushEnabled":false,"platformApiUrl":"https://build.invalid","pushStartHourUtc":0,"requestTimeoutMs":1000}'
+ENV BNF_MAIL='{"senderAddress":"build@placeholder.invalid","senderName":"build","replyTo":"build@placeholder.invalid","delegatedUser":"build@placeholder.invalid","sendTimeoutMs":1000}'
+ENV MAIL_SERVICE_ACCOUNT_KEY='{"client_email":"build@placeholder.invalid","private_key":"build-time-placeholder"}'
+ENV READINESS_DB_TIMEOUT_MS=2000
 
 # Generate the Prisma client (output: lib/generated/prisma/client, gitignored
 # so it is absent from the COPY . . layer and must be produced here).
@@ -68,6 +72,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends postgresql-clie
   && rm -rf /var/lib/apt/lists/*
 
 ENV NODE_ENV=production
+
+# server.js binds to $HOSTNAME. Pin it to every interface: bound to a loopback
+# IP (127.0.0.1), Next's middleware rewrites (next-intl's default-locale
+# rewrite) are treated as external and the French pages redirect to themselves
+# in a loop. containerd sets HOSTNAME to the pod name first, then applies the
+# image env and the pod-spec env on top, so this value wins unless the pod spec
+# sets HOSTNAME; the chart does not.
+ENV HOSTNAME=0.0.0.0
 
 # Next.js standalone output traces only what it imports; copy full node_modules
 # first so the Prisma CLI + engines (used by `prisma migrate deploy` at startup)
