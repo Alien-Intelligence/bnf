@@ -153,6 +153,8 @@ before(async () => {
   const group = await GroupService.create(`ocr-gate-${tag}`)
   groupId = group.id
   await GroupService.addMemberByEmail(groupId, member.email)
+  // The sharer must belong to the group they share into.
+  await GroupService.addMemberByEmail(groupId, owner.email)
   const source = await ProjectQueries.get(sourceId)
   assert.ok(source)
   await ProjectSharingService.share(source, owner.id, { groupId, access: "read" })

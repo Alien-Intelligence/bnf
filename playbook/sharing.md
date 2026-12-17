@@ -209,6 +209,20 @@ asking who *else* can reach the data once a legitimate grant exists.
 `scripts/golden-sharing.ts` §6b now pins it with a third account that is
 granted nothing.
 
+## A grant goes only to a group the sharer belongs to ⛔
+
+`ProjectPolicy.share` says WHO may share (an owner, never a derived project).
+`ProjectSharingService.share` says WHERE: the sharer must be a member of the
+target group, or an app admin (admins manage every group — `GroupPolicy.manage`
+and `GroupPolicy.view`). The share dialog only lists the sharer's own groups;
+the server holds the same line, because a hand-built POST bypasses the dialog.
+A level change on an existing grant is the same upsert and the same rule.
+`NotGroupMemberError` answers 403, checked before the group's existence so a
+non-member learns nothing about which group ids exist. Revoking needs no
+membership: it only narrows access, and the owner may always do that.
+
+⛔ **Forbidden**: a share that checks the group exists but not who is sharing.
+
 ## "May I open it" is not "is it mine" ⛔
 
 The access table answers one question: may this user reach THIS project. Admin

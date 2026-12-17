@@ -17,7 +17,7 @@ import { canReachCorpus } from "@/lib/authz/corpus-source"
 import { workspaceStepsFor } from "@/lib/authz/workspace-steps"
 import { ProjectPolicy } from "./policy"
 import { CORPUS_VERSION_STATUS } from "@/models/corpus/schema"
-import type { PolicyUser } from "@/models/users/schema"
+import { USER_ROLE, type PolicyUser } from "@/models/users/schema"
 import { ProjectQueries } from "./queries"
 import {
   shareWithGroup,
@@ -291,6 +291,18 @@ export class GroupNotFoundError extends Error {
 }
 
 /**
+ * Thrown when someone shares a project into a group they do not belong to. The
+ * share dialog only lists the sharer's own groups; this is the server holding
+ * the same line, so a hand-built POST cannot reach a group the UI never offered.
+ */
+export class NotGroupMemberError extends Error {
+  constructor(readonly groupId: string) {
+    super("Vous ne pouvez partager qu'avec un groupe dont vous êtes membre.")
+    this.name = "NotGroupMemberError"
+  }
+}
+
+/**
  * The grant layer: who may work on a project beyond its owner. A separate class
  * from ProjectService because sharing is the only operation that widens access
  * and is worth reading in one piece — but the same file, because a domain model
@@ -322,13 +334,30 @@ export class ProjectSharingService {
    * Grants a group access to a project, or changes the level of an existing
    * grant. Upsert on the unique (projectId, groupId) pair: one grant per pair
    * by construction, so "share again at write" is a level change rather than a
-   * second, contradictory row.
+   * second, contradictory row. The granter must belong to the group (or be an
+   * admin): a level change on an existing grant is held to the same rule.
    */
   static async share(
     project: ProjectWithShares,
     granterId: string,
     input: { groupId: string; access: ProjectAccess },
   ): Promise<ShareWithGroup[]> {
+    // Membership first, existence second: for a non-member both a missing and a
+    // foreign group answer the same refusal, so the endpoint is no oracle for
+    // which group ids exist. Admins manage every group (GroupPolicy.manage,
+    // GroupPolicy.view), so they may share into any of them.
+    const granter = await prisma.user.findUnique({
+      where: { id: granterId },
+      select: {
+        role: true,
+        groupMemberships: { where: { groupId: input.groupId }, select: { groupId: true } },
+      },
+    })
+    const mayShareInto =
+      granter !== null &&
+      (granter.role === USER_ROLE.ADMIN || granter.groupMemberships.length > 0)
+    if (!mayShareInto) throw new NotGroupMemberError(input.groupId)
+
     const group = await prisma.group.findUnique({
       where: { id: input.groupId },
       select: { id: true },
