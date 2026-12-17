@@ -9,13 +9,13 @@ import { renderToStaticMarkup, renderToString } from "react-dom/server"
 import { NextIntlClientProvider } from "next-intl"
 import type { ReactNode } from "react"
 import fr from "@/messages/fr.json"
-import { OCR_ACCESS } from "@/models/documents/schema"
+import { OCR_ACCESS, type NoteOcrRows } from "@/models/documents/schema"
 import { LayoutDocsMarkdown } from "@/components/layouts/docs/markdown"
 import { NoteBody } from "@/components/cards/notes/note-body"
 import { StreamingMarkdown } from "@/components/layouts/corpus/streaming-markdown"
 
 const NOOP = () => undefined
-const OCR = { access: OCR_ACCESS.OK, folioOcr: [], documentOcr: [] } as const
+const OCR: NoteOcrRows = { access: OCR_ACCESS.OK, folioOcr: [], documentOcr: [] }
 
 const footnoted = (name: string) => `Texte ${name}[^1]\n\n[^1]: Note de ${name}\n`
 const HOSTILE = "[piege](javascript:alert(1)) et [bnf](https://gallica.bnf.fr/ark:/12148/bpt6k1)\n"
