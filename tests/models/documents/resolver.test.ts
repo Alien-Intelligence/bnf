@@ -28,6 +28,7 @@ import {
 } from "@/lib/documents/resolver"
 import { BnfMcpError, BnfMcpNotFoundError, BnfMcpRateLimitError } from "@/lib/mcp/errors"
 import { BnfRecordService } from "@/models/bnf-records/service"
+import { DocumentQueries } from "@/models/documents/queries"
 import { DocumentService } from "@/models/documents/service"
 import { DOCUMENT_CANONICAL_STATUS, DOCUMENT_RESOLVE_STATUS } from "@/models/documents/schema"
 import { createTestUser, createTestProject, deleteTestUser } from "@/lib/testing/fixtures"
@@ -326,6 +327,32 @@ test("the ceiling covers the whole drain: a rerun requested meanwhile does not r
   const drain = resolvePendingForProject(project.id, { client: slow, maxDrainMs: 30, signal: runaway.signal })
   assert.equal(await settlement(drain), "settled", "the drain outlived its ceiling")
   assert.ok(passes <= 1, `a rerun restarted the clock: ${passes} passes reached the BnF call`)
+})
+
+test("a due-rows read that never answers is cut by the ceiling: the drain settles, nothing is written", async (t) => {
+  const a = ARK(12)
+  const project = await freshProject("resolver-ceiling-due-read", [a])
+  t.mock.method(DocumentQueries, "dueResolveRows", () => new Promise(() => {}))
+  const { factory, calls } = fake((ark) => ok(ark))
+  const drain = resolvePendingForProject(project.id, { client: factory, maxDrainMs: 30 })
+  assert.equal(await settlement(drain), "settled", "a hung due-rows read held the drain past its ceiling")
+  assert.equal(calls.length, 0)
+  const d = await doc(project.id, a)
+  assert.equal(d.resolveStatus, DOCUMENT_RESOLVE_STATUS.PENDING)
+  assert.equal(d.resolveAttempts, 0)
+})
+
+test("a cache read that never answers is cut by the ceiling: the drain settles, the row stays pending", async (t) => {
+  const a = ARK(13)
+  const project = await freshProject("resolver-ceiling-cache-read", [a])
+  t.mock.method(BnfRecordService, "foundAmong", () => new Promise(() => {}))
+  const { factory, calls } = fake((ark) => ok(ark))
+  const drain = resolvePendingForProject(project.id, { client: factory, maxDrainMs: 30 })
+  assert.equal(await settlement(drain), "settled", "a hung cache read held the drain past its ceiling")
+  assert.equal(calls.length, 0)
+  const d = await doc(project.id, a)
+  assert.equal(d.resolveStatus, DOCUMENT_RESOLVE_STATUS.PENDING)
+  assert.equal(d.resolveAttempts, 0)
 })
 
 test("a real wall-clock ceiling stops a hanging drain: the row stays pending, no attempt is spent", async () => {
