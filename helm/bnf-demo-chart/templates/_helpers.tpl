@@ -319,3 +319,28 @@ so a bad value fails `helm template` instead of crash-looping the pod.
 {{- end -}}
 {{- dict "pushEnabled" $cfg.pushEnabled "platformApiUrl" $cfg.platformApiUrl "pushStartHourUtc" (int64 $hour) "requestTimeoutMs" (int64 $timeout) | toJson -}}
 {{- end -}}
+
+{{/*
+The app's BNF_MAIL: one JSON object, every key required (lib/mail/config.ts
+parses it strictly). A missing key, or a sendTimeoutMs that is not a whole
+number in 1..60000, fails `helm template` instead of the pod's boot check.
+*/}}
+{{- define "bnf-demo.bnfMailJson" -}}
+{{- $m := required "config.mail is required" .Values.config.mail -}}
+{{- $out := dict -}}
+{{- range $key := list "senderAddress" "senderName" "replyTo" "delegatedUser" -}}
+{{- $v := required (printf "config.mail.%s is required" $key) (index $m $key) -}}
+{{- if not (kindIs "string" $v) -}}
+{{- fail (printf "config.mail.%s must be a string (got %q)" $key (toString $v)) -}}
+{{- end -}}
+{{- $_ := set $out $key $v -}}
+{{- end -}}
+{{- $what := "a whole number of milliseconds in 1..60000" -}}
+{{- $raw := required "config.mail.sendTimeoutMs is required" $m.sendTimeoutMs -}}
+{{- $timeout := float64 (include "bnf-demo.numberValue" (dict "value" $raw "name" "config.mail.sendTimeoutMs" "what" $what)) -}}
+{{- if or (lt $timeout 1.0) (gt $timeout 60000.0) (ne $timeout (floor $timeout)) -}}
+{{- fail (printf "config.mail.sendTimeoutMs must be %s (got %v)" $what $timeout) -}}
+{{- end -}}
+{{- $_ := set $out "sendTimeoutMs" (int64 $timeout) -}}
+{{- $out | toJson -}}
+{{- end -}}
