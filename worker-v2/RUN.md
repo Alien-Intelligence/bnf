@@ -125,6 +125,10 @@ It does not mean the run is quiet: calls already sent finish and are paid (at mo
 describe calls in flight, the embed calls in flight, one Mistral batch submit per submit slot).
 The Mistral batch handle of a cancelled doc is kept (the work is bought, a later run reuses it).
 
+`POST /ingest` is atomic on the app job id: the run row and its doc rows commit together under a
+per-job advisory lock, so two concurrent submits of one job open one run and a failed doc insert
+leaves no run row. The terminal callback POST has a 30 s bound per attempt.
+
 ## Security posture
 
 The worker's HTTP ingress (`POST /ingest`, `POST /ingest/:id/cancel`,

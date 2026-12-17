@@ -15,14 +15,12 @@
 import { randomUUID } from "node:crypto";
 
 import type { QueueClient } from "../core/types.js";
-import type { DocStateStore } from "../domain/doc-state.js";
 import type { RunStore } from "../domain/run.js";
 import { Q } from "../domain/queues.js";
 import type { DocRef } from "../domain/types.js";
 
 export interface IngressDeps {
   runStore: RunStore;
-  docState: DocStateStore;
   queue: QueueClient;
 }
 
@@ -135,11 +133,6 @@ export async function createRunAndSeed(
   deps: IngressDeps,
   req: ParsedIngestRequest,
 ): Promise<IngressResult> {
-  const existing = await deps.runStore.getByAppJobId(req.appJobId);
-  if (existing) {
-    return { runId: existing.runId, totalDocs: existing.totalDocs };
-  }
-
   const runId = randomUUID();
   const refs: DocRef[] = req.docs.map(({ ark, subtype, docType }) => ({
     projectId: req.projectId,
@@ -150,22 +143,24 @@ export async function createRunAndSeed(
     docType,
   }));
 
-  await deps.runStore.create({
-    runId,
-    appJobId: req.appJobId,
-    projectId: req.projectId,
-    callbackUrl: req.callbackUrl,
-    callbackSecret: req.callbackSecret,
-    targetVersionId: req.targetVersionId,
-    totalDocs: refs.length,
-  });
+  // ONE atomic write (RunStore.open): the run row and its doc rows, serialized
+  // per app job. An existing run for the job is returned as is: nothing is
+  // seeded or queued twice. A crash after this commit and before the send is
+  // healed by the reconciliation sweep (it re-drives queued docs with no job).
+  const { run, created } = await deps.runStore.open(
+    {
+      runId,
+      appJobId: req.appJobId,
+      projectId: req.projectId,
+      callbackUrl: req.callbackUrl,
+      callbackSecret: req.callbackSecret,
+      targetVersionId: req.targetVersionId,
+      totalDocs: refs.length,
+    },
+    refs,
+  );
+  if (!created) return { runId: run.runId, totalDocs: run.totalDocs };
 
-  // Batch-seed (F19): one multi-row insert (chunked at 1000 in the pg impl)
-  // instead of N sequential awaits — for a large delta (465 docs in the
-  // incident that motivated this slice) the sequential form could approach
-  // the app's client timeout on its own.
-  await deps.docState.upsertDocs(refs);
   if (refs.length > 0) await deps.queue.sendMany(Q.metadata, refs);
-
   return { runId, totalDocs: refs.length };
 }

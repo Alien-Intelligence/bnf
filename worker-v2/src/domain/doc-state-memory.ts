@@ -7,6 +7,7 @@ import type { Lane } from "./queues.js";
 import type {
   DocRow,
   DocScope,
+  DocSeed,
   DocStateStore,
   DocStatus,
   DroppedPagesDoc,
@@ -55,9 +56,7 @@ export class MemoryDocState implements DocStateStore {
     });
   }
 
-  async upsertDocs(
-    refs: { docJobId: string; projectId: string; ark: string; runId?: string | null }[],
-  ): Promise<void> {
+  async upsertDocs(refs: DocSeed[]): Promise<void> {
     // Trivial loop — the memory store has no round-trip cost to amortize; the
     // batching only matters for the pg implementation.
     for (const ref of refs) await this.upsertDoc(ref);

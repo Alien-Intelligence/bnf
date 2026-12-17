@@ -144,6 +144,12 @@ export interface TerminalEmitterOpts {
   /** Injectable fetch for tests; defaults to the global fetch. */
   fetchFn?: typeof fetch;
   /**
+   * Wall-clock bound of ONE POST attempt, response included (default 30 s, the
+   * app's own request ceiling). A hung app would otherwise park the emitter,
+   * and every sweep that awaits the emit, for ever.
+   */
+  attemptTimeoutMs?: number;
+  /**
    * How many times `emit` may fail (across every call — the reconciler sweep
    * retries a released latch every RECONCILER_INTERVAL_MS) before the run is
    * marked canceled instead of retried again (default 120, matching
@@ -158,6 +164,7 @@ export class TerminalEmitter {
   private readonly backoffMs: number;
   private readonly fetchFn: typeof fetch;
   private readonly maxCallbackFailures: number;
+  private readonly attemptTimeoutMs: number;
 
   constructor(
     private readonly docState: DocStateStore,
@@ -169,6 +176,7 @@ export class TerminalEmitter {
     this.backoffMs = opts.backoffMs ?? 500;
     this.fetchFn = opts.fetchFn ?? fetch;
     this.maxCallbackFailures = opts.maxCallbackFailures ?? 120;
+    this.attemptTimeoutMs = opts.attemptTimeoutMs ?? 30_000;
   }
 
   /**
@@ -245,6 +253,7 @@ export class TerminalEmitter {
             "x-callback-signature": signature,
           },
           body,
+          signal: AbortSignal.timeout(this.attemptTimeoutMs),
         });
         if (res.ok) return;
         lastErr = new Error(`callback returned ${res.status} ${res.statusText}`);

@@ -27,6 +27,7 @@ import { PgRunStore } from "../domain/run-store-pg.js";
 import { TERMINAL_DELIVERY, terminalDeliveryOf, type IngestRunInput } from "../domain/run.js";
 import type { DocMeta, DocReady } from "../domain/types.js";
 import { startServer } from "../server.js";
+import { createRunAndSeed, parseIngestRequest } from "./ingress.js";
 import {
   FakeBnfClient,
   FakeClusterSink,
@@ -159,6 +160,7 @@ async function bootWorker(db: Pool, url: string): Promise<Worker> {
     describer,
     base: `http://127.0.0.1:${port}`,
     start: async () => {
+      if (started) return;
       started = true;
       await pipeline.start();
     },
@@ -286,6 +288,64 @@ describe("worker cancel — postgres", { skip: pool ? undefined : "WORKER_TEST_D
     const after = await w.runStore.get(run.runId);
     assert.equal(after?.terminalAbandoned, false);
     assert.equal(terminalDeliveryOf(after as NonNullable<typeof after>), TERMINAL_DELIVERY.PENDING);
+  });
+
+  const ingestBody = (appJobId: string, arks: string[]) => ({
+    projectId: `zz-ingest-${randomUUID()}`,
+    targetVersionId: "v2",
+    appJobId,
+    added: arks.map((ark) => ({ ark, docType: "texte", subtype: null })),
+    removed: [],
+    callbackUrl: "http://127.0.0.1:1/cb",
+    callbackSecret: "s3cr3t",
+  });
+  const postIngest = (body: unknown): Promise<Response> =>
+    fetch(`${w.base}/ingest`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+  test("concurrent ingests of one app job open ONE run, with its docs", async () => {
+    await w.start();
+    const appJobId = `job-${randomUUID()}`;
+    const parsed = parseIngestRequest(ingestBody(appJobId, ["ark:/12148/zz1", "ark:/12148/zz2"]));
+    assert.ok(parsed.ok);
+    // All at once: every caller looks for the job's run before any has created it.
+    const opened = await Promise.all(
+      Array.from({ length: 24 }, () =>
+        createRunAndSeed({ runStore: w.runStore, queue: w.queue }, parsed.value),
+      ),
+    );
+    assert.equal(new Set(opened.map((o) => o.runId)).size, 1, "every caller gets the same run");
+    const runs = await db.query(`SELECT run_id FROM sandbox_ingest_v2.ingest_run WHERE app_job_id = $1`, [appJobId]);
+    assert.equal(runs.rowCount, 1, "one run row");
+    const docs = await db.query(`SELECT 1 FROM sandbox_ingest_v2.document_ingest_job_v2 WHERE run_id = $1`, [runs.rows[0].run_id]);
+    assert.equal(docs.rowCount, 2, "its two doc rows, none duplicated");
+  });
+
+  test("a failed doc insert leaves no run row behind: the retry opens a complete run", async () => {
+    await w.start();
+    const appJobId = `job-${randomUUID()}`;
+    const poison = `ark:/12148/poison${randomUUID().slice(0, 8)}`;
+    const fn = `zz_poison_${randomUUID().slice(0, 8)}`;
+    await db.query(
+      `CREATE FUNCTION ${fn}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+         IF NEW.ark = '${poison}' THEN RAISE EXCEPTION 'poisoned'; END IF; RETURN NEW; END $$`,
+    );
+    await db.query(
+      `CREATE TRIGGER ${fn} BEFORE INSERT ON sandbox_ingest_v2.document_ingest_job_v2 FOR EACH ROW EXECUTE FUNCTION ${fn}()`,
+    );
+    try {
+      const body = ingestBody(appJobId, ["ark:/12148/zz3", poison]);
+      assert.equal((await postIngest(body)).status, 500);
+      const left = await db.query(`SELECT 1 FROM sandbox_ingest_v2.ingest_run WHERE app_job_id = $1`, [appJobId]);
+      assert.equal(left.rowCount, 0, "no run row without its docs");
+    } finally {
+      await db.query(`DROP TRIGGER ${fn} ON sandbox_ingest_v2.document_ingest_job_v2`);
+      await db.query(`DROP FUNCTION ${fn}()`);
+    }
+    const retry = await postIngest(ingestBody(appJobId, ["ark:/12148/zz3", poison]));
+    assert.equal(retry.status, 200);
+    const { clusterJobId } = (await retry.json()) as { clusterJobId: string };
+    const docs = await db.query(`SELECT 1 FROM sandbox_ingest_v2.document_ingest_job_v2 WHERE run_id = $1`, [clusterJobId]);
+    assert.equal(docs.rowCount, 2);
   });
 });
 

@@ -344,3 +344,37 @@ test("emit pulls listDoneWithDrops into the POSTed event's warning channel", asy
   assert.equal(body.stats.errors.length, 1);
   assert.equal(body.stats.errors[0]?.warning, true);
 });
+
+test("a callback that never answers is abandoned after the attempt timeout, not awaited for ever", async () => {
+  const docState = new MemoryDocState();
+  const runStore = new MemoryRunStore();
+  await runStore.create(RUN_INPUT_FOR_TIMEOUT);
+  const { logger } = createMemoryLogger();
+  const emitter = new TerminalEmitter(docState, runStore, logger, {
+    maxAttempts: 1,
+    attemptTimeoutMs: 50,
+    // A hung app: answers only if the caller gave up (the abort signal).
+    fetchFn: ((_url: unknown, init?: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      })) as typeof fetch,
+  });
+  let settled = false;
+  const emitted = emitter.emit(run({ runId: RUN_INPUT_FOR_TIMEOUT.runId })).then(
+    () => (settled = true),
+    () => (settled = true),
+  );
+  await Promise.race([emitted, new Promise((r) => setTimeout(r, 2_000))]);
+  assert.equal(settled, true, "emit returned within the timeout");
+  assert.equal((await runStore.get(RUN_INPUT_FOR_TIMEOUT.runId))?.terminalEmitted, false, "latch released for the next sweep");
+});
+
+const RUN_INPUT_FOR_TIMEOUT = {
+  runId: "run-timeout",
+  appJobId: "job-timeout",
+  projectId: "p1",
+  callbackUrl: "http://127.0.0.1:1/cb",
+  callbackSecret: "s3cr3t",
+  targetVersionId: "v2",
+  totalDocs: 0,
+};

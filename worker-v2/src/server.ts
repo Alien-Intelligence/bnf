@@ -236,7 +236,7 @@ async function handleIngest(
   }
 
   const { runId, totalDocs } = await createRunAndSeed(
-    { runStore: deps.runStore, docState: deps.docState, queue: deps.queue },
+    { runStore: deps.runStore, queue: deps.queue },
     parsed.value,
   );
   deps.log.info("ingest_accepted", {

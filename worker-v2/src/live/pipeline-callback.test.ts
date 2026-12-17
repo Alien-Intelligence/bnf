@@ -32,7 +32,7 @@ function buildHarness(specs: FakeDocSpec[]) {
   const blob = new MemoryBlobStore();
   const { logger } = createMemoryLogger();
   const docState = new MemoryDocState();
-  const runStore = new MemoryRunStore();
+  const runStore = new MemoryRunStore(docState);
   const bnf = new FakeBnfClient();
   for (const s of specs) bnf.add(s);
 
@@ -95,7 +95,7 @@ test("ingress → full pipeline → exactly one terminal 'done' callback that re
   ]));
   assert.equal(parsed.ok, true);
   if (!parsed.ok) return;
-  await createRunAndSeed({ runStore: h.runStore, docState: h.docState, queue: h.queue }, parsed.value);
+  await createRunAndSeed({ runStore: h.runStore, queue: h.queue }, parsed.value);
 
   await h.queue.idle();
   // The completion check is detached (fire-and-forget); let it settle.
@@ -129,7 +129,7 @@ test("a run with a hard-failing doc → terminal 'done' partial with the failed 
   const parsed = parseIngestRequest(body(["ark:/12148/ok", "ark:/12148/lossy"]));
   assert.equal(parsed.ok, true);
   if (!parsed.ok) return;
-  await createRunAndSeed({ runStore: h.runStore, docState: h.docState, queue: h.queue }, parsed.value);
+  await createRunAndSeed({ runStore: h.runStore, queue: h.queue }, parsed.value);
 
   await h.queue.idle();
   await new Promise((r) => setTimeout(r, 10));

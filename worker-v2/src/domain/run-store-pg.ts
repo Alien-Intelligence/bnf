@@ -10,6 +10,8 @@
  */
 import type { Pool } from "pg";
 
+import { insertDocRows } from "./doc-state-pg.js";
+import type { DocSeed } from "./doc-state.js";
 import type { CancelOutcome, IngestRun, IngestRunInput, RunStore } from "./run.js";
 
 const SCHEMA = "sandbox_ingest_v2";
@@ -68,6 +70,49 @@ export class PgRunStore implements RunStore {
         input.totalDocs,
       ],
     );
+  }
+
+  async open(input: IngestRunInput, docs: DocSeed[]): Promise<{ run: IngestRun; created: boolean }> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      // Serializes every opener of this app job until commit; a later opener
+      // then sees the committed run (the app_job_id index is not unique).
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [input.appJobId]);
+      const { rows } = await client.query<RunRow>(
+        `SELECT * FROM ${RUNS} WHERE app_job_id = $1 ORDER BY created_at ASC LIMIT 1`,
+        [input.appJobId],
+      );
+      const existing = rows[0];
+      if (existing) {
+        await client.query("COMMIT");
+        return { run: toRun(existing), created: false };
+      }
+      const inserted = await client.query<RunRow>(
+        `INSERT INTO ${RUNS}
+           (run_id, app_job_id, project_id, callback_url, callback_secret,
+            target_version_id, total_docs)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         RETURNING *`,
+        [
+          input.runId,
+          input.appJobId,
+          input.projectId,
+          input.callbackUrl,
+          input.callbackSecret,
+          input.targetVersionId,
+          input.totalDocs,
+        ],
+      );
+      await insertDocRows(client, docs);
+      await client.query("COMMIT");
+      return { run: toRun(inserted.rows[0] as RunRow), created: true };
+    } catch (e) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw e;
+    } finally {
+      client.release();
+    }
   }
 
   async get(runId: string): Promise<IngestRun | null> {

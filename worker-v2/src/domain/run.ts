@@ -10,6 +10,8 @@
  * the same first-write-wins discipline the Monitor uses for routing.
  */
 
+import type { DocSeed } from "./doc-state.js";
+
 /** What the HTTP ingress hands in to open a run. */
 export interface IngestRunInput {
   runId: string;
@@ -70,6 +72,14 @@ export type CancelOutcome = "cancelled" | "finished" | "unknown";
 export interface RunStore {
   /** Create the run row (idempotent on runId — a redelivered submit is a no-op). */
   create(input: IngestRunInput): Promise<void>;
+  /**
+   * The ingress's one write: open the run for `input.appJobId` AND seed its doc
+   * rows, atomically, serialized per app job. If a run for the job exists (the
+   * oldest wins) nothing is written and `created` is false: two concurrent
+   * submits of one job open ONE run, and a failed doc insert leaves no run row
+   * (a retry would otherwise get an empty run that never ends).
+   */
+  open(input: IngestRunInput, docs: DocSeed[]): Promise<{ run: IngestRun; created: boolean }>;
   get(runId: string): Promise<IngestRun | null>;
   /**
    * Look up the run already open for a given app job, if any. Used by the

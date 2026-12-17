@@ -101,7 +101,7 @@ test("createRunAndSeed puts subtype and docType on the queued DocRefs", async ()
   assert.equal(parsed.ok, true);
   if (!parsed.ok) return;
   await createRunAndSeed(
-    { runStore: new MemoryRunStore(), docState: new MemoryDocState(), queue },
+    { runStore: new MemoryRunStore(new MemoryDocState()), queue },
     parsed.value,
   );
   await queue.idle();
@@ -113,13 +113,13 @@ test("createRunAndSeed puts subtype and docType on the queued DocRefs", async ()
 test("createRunAndSeed creates the run, seeds N metadata messages, returns a runId", async () => {
   const queue = new MemoryQueue();
   const docState = new MemoryDocState();
-  const runStore = new MemoryRunStore();
+  const runStore = new MemoryRunStore(docState);
 
   const parsed = parseIngestRequest(validBody());
   assert.equal(parsed.ok, true);
   if (!parsed.ok) return;
 
-  const { runId, totalDocs } = await createRunAndSeed({ runStore, docState, queue }, parsed.value);
+  const { runId, totalDocs } = await createRunAndSeed({ runStore, queue }, parsed.value);
 
   assert.equal(typeof runId, "string");
   assert.equal(totalDocs, 2);
@@ -143,13 +143,13 @@ test("createRunAndSeed creates the run, seeds N metadata messages, returns a run
 test("createRunAndSeed with an empty added → zero-doc run, no metadata messages", async () => {
   const queue = new MemoryQueue();
   const docState = new MemoryDocState();
-  const runStore = new MemoryRunStore();
+  const runStore = new MemoryRunStore(docState);
 
   const parsed = parseIngestRequest(validBody({ added: [] }));
   assert.equal(parsed.ok, true);
   if (!parsed.ok) return;
 
-  const { runId, totalDocs } = await createRunAndSeed({ runStore, docState, queue }, parsed.value);
+  const { runId, totalDocs } = await createRunAndSeed({ runStore, queue }, parsed.value);
   assert.equal(totalDocs, 0);
   assert.equal((await queue.counts(Q.metadata)).queued, 0);
   assert.equal((await runStore.get(runId))?.totalDocs, 0);
@@ -160,20 +160,20 @@ test("createRunAndSeed with an empty added → zero-doc run, no metadata message
 test("two createRunAndSeed calls with the same appJobId produce ONE run — the second returns the first's runId, seeds nothing again", async () => {
   const queue = new MemoryQueue();
   const docState = new MemoryDocState();
-  const runStore = new MemoryRunStore();
+  const runStore = new MemoryRunStore(docState);
 
   const parsed = parseIngestRequest(validBody());
   assert.equal(parsed.ok, true);
   if (!parsed.ok) return;
 
   // First POST — opens the run and seeds both docs.
-  const first = await createRunAndSeed({ runStore, docState, queue }, parsed.value);
+  const first = await createRunAndSeed({ runStore, queue }, parsed.value);
   assert.equal(first.totalDocs, 2);
 
   // Second POST for the SAME appJobId — models an app-side retry after a
   // client timeout on the first request (which may or may not have actually
   // succeeded worker-side). Must NOT open a second run or re-seed.
-  const second = await createRunAndSeed({ runStore, docState, queue }, parsed.value);
+  const second = await createRunAndSeed({ runStore, queue }, parsed.value);
 
   assert.equal(second.runId, first.runId, "the retry returns the SAME runId")
   assert.equal(second.totalDocs, first.totalDocs)

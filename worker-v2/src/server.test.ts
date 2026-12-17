@@ -49,7 +49,7 @@ async function bootServer(
 }> {
   const queue = opts.queue ?? new MemoryQueue();
   const docState = new MemoryDocState();
-  const runStore = new MemoryRunStore();
+  const runStore = new MemoryRunStore(docState);
   const blob = new MemoryBlobStore();
   const ocrBackfill = opts.store ?? new MemoryOcrBackfillStore(opts.now ? { now: opts.now } : {});
   const { logger, lines } = createMemoryLogger();

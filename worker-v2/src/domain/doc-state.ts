@@ -95,6 +95,14 @@ export interface FolioTally {
   complete: boolean; // (done + failed) >= expected
 }
 
+/** What seeds a doc row (the fields every ingress and seed-CLI doc has). */
+export interface DocSeed {
+  docJobId: string;
+  projectId: string;
+  ark: string;
+  runId?: string | null;
+}
+
 export interface DocStateStore {
   /** Create/seed a doc row (idempotent on docJobId). `runId` groups the doc into
    *  its ingest_run; null/omitted for seed-CLI docs that have no run. */
@@ -111,14 +119,7 @@ export interface DocStateStore {
    * F19). Same idempotency contract as `upsertDoc` (a no-op per already-seen
    * docJobId).
    */
-  upsertDocs(
-    refs: {
-      docJobId: string;
-      projectId: string;
-      ark: string;
-      runId?: string | null;
-    }[],
-  ): Promise<void>;
+  upsertDocs(refs: DocSeed[]): Promise<void>;
   /**
    * A user cancel reached the run: every non-terminal doc of it becomes
    * `skipped` with skip reason `cancelled`. Idempotent. Also remembers the run
