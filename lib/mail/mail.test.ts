@@ -270,7 +270,7 @@ describe("parseMailConfig", () => {
     assert.throws(() => parseMailConfig({ BNF_MAIL: JSON.stringify(rest) }), /replyTo/)
     assert.throws(
       () => parseMailConfig({ BNF_MAIL: JSON.stringify({ ...CONFIG, extra: 1 }) }),
-      MailConfigError,
+      (err: unknown) => err instanceof MailConfigError && err.message.includes(`Unrecognized key: "extra"`),
     )
     assert.throws(
       () => parseMailConfig({ BNF_MAIL: JSON.stringify({ ...CONFIG, sendTimeoutMs: 60_001 }) }),
