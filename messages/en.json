@@ -830,7 +830,7 @@
     "intro": {
       "tag": "Step 3 · Research",
       "title": "Query your corpus",
-      "lead": "Chat with the research agent, open cited sources on the BnF, and build your research journal.",
+      "lead": "Chat with the research agent, read the cited sources, and build your research journal.",
       "points": {
         "ask": {
           "title": "Query the corpus",
@@ -838,7 +838,7 @@
         },
         "cite": {
           "title": "Open the sources",
-          "text": "Each citation points to the exact ARK and folio: click to open the document on the BnF (IIIF, Gallica)."
+          "text": "Each citation points to the exact ARK and folio: click to show the source in the application; a link in the panel opens the document on Gallica."
         },
         "carnet": {
           "title": "Build your journal",

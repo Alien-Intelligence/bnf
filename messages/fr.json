@@ -830,7 +830,7 @@
     "intro": {
       "tag": "Étape 3 · Rechercher",
       "title": "Interrogez votre corpus",
-      "lead": "Dialoguez avec l'agent de recherche, ouvrez les sources citées sur la BnF, et constituez votre carnet de notes.",
+      "lead": "Dialoguez avec l'agent de recherche, consultez les sources citées, et constituez votre carnet de notes.",
       "points": {
         "ask": {
           "title": "Interrogez le corpus",
@@ -838,7 +838,7 @@
         },
         "cite": {
           "title": "Ouvrez les sources",
-          "text": "Chaque citation renvoie à l'ARK et au folio exacts : cliquez pour ouvrir le document sur la BnF (IIIF, Gallica)."
+          "text": "Chaque citation renvoie à l'ARK et au folio exacts : cliquez pour afficher la source dans l'application ; un lien du panneau ouvre le document sur Gallica."
         },
         "carnet": {
           "title": "Constituez votre carnet",
