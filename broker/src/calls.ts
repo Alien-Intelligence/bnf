@@ -20,7 +20,9 @@ export interface CallRecord {
   host: string;
   path: string;
   /** The status the broker returned to the caller (upstream status, or a
-   *  synthetic 429-shed / 403-unclassified / 502 when the broker short-circuited). */
+   *  synthetic 429-shed / 403-unclassified / 502 / 500 when the broker short-circuited or
+   *  failed after the upstream answered). Exactly one row per request, written once the
+   *  outcome is known. */
   status: number;
   /** The most specific bucket of the call's plan (plan.label); null for a
    *  request rejected before any bucket applied (`unclassified`). */
@@ -34,7 +36,7 @@ export interface CallRecord {
   /** Raw `Retry-After` header on a 429, or null. */
   retryAfter: string | null;
   /** Short tag: ok | shed | freeze | freeze_403 | remint | upstream_error |
-   *  truncated_upstream | unclassified. */
+   *  body_error | truncated_upstream | unclassified. */
   note: string;
   /** Every bucket the plan acquires, in order (e.g. manifest, presentation, global). */
   acquired: readonly BucketName[];
