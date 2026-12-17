@@ -6,6 +6,8 @@ import {
   PLAN_NAMES,
   QUOTA_KEYS,
   QUOTA_KEY_FOR_UNIT,
+  UnknownPlanError,
+  UnknownQuotaKeyError,
   assertBootBnfPlans,
   parseBnfPlans,
   planQuota,
@@ -276,4 +278,78 @@ test("the quota keys are exactly the eight snake_case keys of the spec", () => {
     [...QUOTA_KEYS],
     ["tokens", "agent_turns", "pages_indexed", "ocr_pages", "vision_pages", "projects", "notes", "docs_per_corpus"],
   )
+})
+
+const issues = (value: unknown): string => {
+  try {
+    parseBnfPlans(env(value))
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err)
+  }
+  assert.fail("expected the plans to be refused")
+}
+
+for (const plan of PLAN_NAMES) {
+  test(`${plan}: durationDays and readOnlyDays are positive integers`, () => {
+    for (const bad of [0, -1, 1.5, "30"]) {
+      let c = clone()
+      c[plan].durationDays = bad
+      assert.match(issues(c), new RegExp(`${plan}\\.durationDays:`), `durationDays ${String(bad)}`)
+      c = clone()
+      c[plan].readOnlyDays = bad
+      assert.match(issues(c), new RegExp(`${plan}\\.readOnlyDays:`), `readOnlyDays ${String(bad)}`)
+    }
+  })
+
+  test(`${plan}: agentModels refuses empty, blank and duplicate ids`, () => {
+    for (const bad of [[""], ["  "], ["a", ""], ["a", "a"], [1]]) {
+      const c = clone()
+      c[plan].agentModels = bad
+      assert.match(issues(c), new RegExp(`${plan}\\.agentModels`), JSON.stringify(bad))
+    }
+  })
+
+  test(`${plan}: the ceiling is checked by its own range rules, not only by the pairing`, () => {
+    const quota = (limit: unknown, ceiling: unknown): string => {
+      const c = clone()
+      c[plan].quotas.notes = { limit, ceiling, period: "total" }
+      return issues(c)
+    }
+    const at = new RegExp(`${plan}\\.quotas\\.notes\\.ceiling: `)
+    // The range rules must speak on their own: the pairing / >= rules would
+    // otherwise hide a removed range rule (a negative ceiling with a null
+    // limit is also "must be null"; 1.5 passes ">= 1").
+    assert.match(quota(null, -1), new RegExp(`${at.source}Too small`))
+    assert.match(quota(null, 1.5), new RegExp(`${at.source}Invalid input: expected int`))
+    assert.match(quota(1, 1.5), new RegExp(`${at.source}Invalid input: expected int`))
+    assert.doesNotMatch(quota(1, 1.5), /must be >= limit/)
+    assert.match(quota(-1, -1), new RegExp(`${plan}\\.quotas\\.notes\\.limit: `))
+    assert.match(quota(-1, -1), at)
+    assert.match(quota(10, "10"), new RegExp(`${at.source}Invalid input: expected number`))
+    assert.match(quota("10", 10), new RegExp(`${plan}\\.quotas\\.notes\\.limit: `))
+    assert.match(quota(2 ** 53, 2 ** 53), at)
+    assert.match(quota(2 ** 53, 2 ** 53), new RegExp(`${plan}\\.quotas\\.notes\\.limit: `))
+    assert.match(quota(Number.MAX_SAFE_INTEGER, 2 ** 53 + 2), at)
+  })
+}
+
+test("a top level that is not an object is refused naming BNF_PLANS", () => {
+  for (const bad of [[], null, "x", 5, true]) {
+    assert.match(issues(bad), /BNF_PLANS is invalid/, JSON.stringify(bad))
+  }
+})
+
+test("planQuota throws a typed error naming the plan and key for an unknown plan or key", () => {
+  assert.throws(
+    () => planQuota("gold" as never, "tokens", PLANS),
+    (err: unknown) => err instanceof UnknownPlanError && /"gold"/.test(err.message),
+  )
+  assert.throws(
+    () => planQuota("trial", "projectz" as never, PLANS),
+    (err: unknown) => err instanceof UnknownQuotaKeyError && /"projectz"/.test(err.message) && /"trial"/.test(err.message),
+  )
+  for (const inherited of ["constructor", "toString", "__proto__"]) {
+    assert.throws(() => planQuota(inherited as never, "tokens", PLANS), UnknownPlanError, inherited)
+    assert.throws(() => planQuota("trial", inherited as never, PLANS), UnknownQuotaKeyError, inherited)
+  }
 })

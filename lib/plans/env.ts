@@ -98,7 +98,11 @@ const planSchema = z.strictObject({
   durationDays: z.number().int().positive().nullable(),
   readOnlyDays: z.number().int().positive(),
   // The cross-check against BNF_AGENT_MODELS belongs to WP04.2.
-  agentModels: z.array(z.string().min(1)).min(1),
+  // Non-blank ids, no duplicates.
+  agentModels: z
+    .array(z.string().refine((id) => id.trim() !== "", "must not be blank"))
+    .min(1)
+    .refine((ids) => new Set(ids).size === ids.length, "must not contain duplicate ids"),
 })
 
 // pages_indexed is a stock (decision #8): any period but total stops boot.
@@ -179,12 +183,29 @@ export function assertBootBnfPlans(source: Record<string, string | undefined>): 
   parseBnfPlans(source)
 }
 
+/** planQuota was asked for a plan that does not exist. */
+export class UnknownPlanError extends Error {
+  constructor(plan: string) {
+    super(`Unknown plan "${plan}": expected one of ${PLAN_NAMES.join(", ")}`)
+    this.name = "UnknownPlanError"
+  }
+}
+
+/** planQuota was asked for a quota key that does not exist. */
+export class UnknownQuotaKeyError extends Error {
+  constructor(plan: string, key: string) {
+    super(`Unknown quota key "${key}" for plan "${plan}": expected one of ${QUOTA_KEYS.join(", ")}`)
+    this.name = "UnknownQuotaKeyError"
+  }
+}
+
 /**
  * One quota of one plan, from the validated plans (the process's BNF_PLANS
  * unless `plans` is given). `limit` is what the plan includes; `ceiling` is the
  * hard stop that enforcement compares usage with; usage between the two is
  * billed overage. `limit` and `ceiling` are both null (metered, no cap) or both
- * numbers; 0 = none allowed. `tokens` covers input and output together, so
+ * numbers; 0 = none allowed. Throws UnknownPlanError or UnknownQuotaKeyError for a
+ * plan or key that does not exist. `tokens` covers input and output together, so
  * their SUM is what is compared with it.
  */
 export function planQuota(
@@ -192,6 +213,11 @@ export function planQuota(
   key: QuotaKey,
   plans: BnfPlans = requireBnfPlans(),
 ): { limit: number | null; ceiling: number | null; period: QuotaPeriod } {
-  const { limit, ceiling, period } = plans[plan].quotas[key]
+  // Callers hold a string from the database or the meter, so the typed
+  // arguments are not trusted at runtime.
+  if (!Object.hasOwn(plans, plan)) throw new UnknownPlanError(String(plan))
+  const quotas: Record<string, QuotaConfig> = plans[plan].quotas
+  if (!Object.hasOwn(quotas, key)) throw new UnknownQuotaKeyError(plan, String(key))
+  const { limit, ceiling, period } = quotas[key]
   return { limit, ceiling, period }
 }
