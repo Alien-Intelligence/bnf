@@ -5,7 +5,7 @@
 // relative date, and a future link placeholder (job detail view is not in
 // scope for this slice). Handles loading/error/empty per ui-states rules.
 
-import { useTranslations } from "next-intl"
+import { useLocale, useTranslations } from "next-intl"
 import {
   Card,
   CardContent,
@@ -13,36 +13,13 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { BadgeIngestStatus } from "@/components/badges/ingest/status"
+import { formatRelative } from "@/lib/format"
 import { INGEST_STATUS } from "@/models/ingest/schema"
 import type { IngestJobView } from "@/models/ingest/types"
 
 interface Props {
   projectId: string
   jobs: IngestJobView[]
-}
-
-/** Format a Date as a relative string (e.g. "2 days ago") if the Intl
- * RelativeTimeFormat API is available; otherwise falls back to locale date. */
-function relativeDate(date: Date): string {
-  const diffMs = date.getTime() - Date.now()
-  const diffSec = Math.round(diffMs / 1_000)
-  const abs = Math.abs(diffSec)
-
-  if (abs < 60) return "à l'instant"
-
-  const rtf = new Intl.RelativeTimeFormat("fr", { numeric: "auto" })
-
-  if (abs < 3_600)
-    return rtf.format(Math.round(diffSec / 60), "minute")
-  if (abs < 86_400)
-    return rtf.format(Math.round(diffSec / 3_600), "hour")
-  if (abs < 30 * 86_400)
-    return rtf.format(Math.round(diffSec / 86_400), "day")
-  return date.toLocaleDateString("fr-FR", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  })
 }
 
 /** Total run time of a job (finishedAt − startedAt), compact French units. */
@@ -73,6 +50,7 @@ function versionLabel(job: IngestJobView): string | null {
 
 export function CardIngestJobHistory({ jobs }: Props) {
   const t = useTranslations("ingest.history")
+  const locale = useLocale()
 
   return (
     <Card>
@@ -109,7 +87,7 @@ export function CardIngestJobHistory({ jobs }: Props) {
                   ) : null}
                 </div>
                 <div className="ml-auto flex shrink-0 flex-col items-end gap-0.5 text-xs tabular-nums text-muted-foreground">
-                  <span>{relativeDate(new Date(job.createdAt))}</span>
+                  <span>{formatRelative(job.createdAt, locale)}</span>
                   {formatDuration(job.startedAt, job.finishedAt) ? (
                     <span>{t("ranFor", { duration: formatDuration(job.startedAt, job.finishedAt) as string })}</span>
                   ) : null}
