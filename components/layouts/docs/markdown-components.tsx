@@ -57,8 +57,10 @@ export function docsComponents(Link: InternalLink): Components {
     ),
     a: (props) => {
       const { href, children } = props
+      // href removed by sanitisation (`javascript:`): plain text, not a dead link.
+      if (href === undefined) return <>{children}</>
       const className = "text-brand-teal underline underline-offset-2 hover:text-brand-teal/80"
-      if (href?.startsWith("/")) {
+      if (href.startsWith("/")) {
         return (
           <Link {...anchorProps(props)} href={href} className={className}>
             {children}

@@ -96,3 +96,16 @@ for (const surface of SURFACE_NAMES) {
     )
   })
 }
+
+for (const surface of SURFACE_NAMES) {
+  test(`${surface}: a link whose href sanitisation removed is plain text, not an anchor`, () => {
+    const { hostile } = RENDERED[surface]
+    const anchors = openingTags(hostile, "a")
+    assert.deepEqual(
+      anchors.map((attrs) => attrs.get("href")),
+      ["https://gallica.bnf.fr/ark:/12148/bpt6k1"],
+      "only the https link may render as an anchor",
+    )
+    assert.match(hostile, /piege/, "the text of the removed link stays visible")
+  })
+}
