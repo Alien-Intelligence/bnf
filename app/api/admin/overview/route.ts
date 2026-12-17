@@ -10,6 +10,7 @@
  */
 import { withAuth } from "@/app/api/_middleware"
 import { forbidden, ok } from "@/lib/api-response"
+import { bucketSignups, type SignupDay } from "@/lib/admin/signups"
 import { prisma } from "@/lib/db"
 
 /** Headline counts across the whole platform. */
@@ -24,8 +25,7 @@ export type AdminOverviewTotals = {
   tokensOut: number
 }
 
-/** One day of the signup trend. `date` is an ISO calendar day (YYYY-MM-DD). */
-export type SignupDay = { date: string; count: number }
+export type { SignupDay }
 
 /** A count keyed by feedback rating or target discriminator. */
 export type FeedbackBucket = { key: string; count: number }
@@ -40,11 +40,6 @@ export type AdminOverviewResponse = {
 
 const WINDOW_DAYS = 30
 const DAY_MS = 24 * 60 * 60 * 1_000
-
-/** ISO calendar day (UTC) for a Date — the key used to bucket signups. */
-function isoDay(d: Date): string {
-  return d.toISOString().slice(0, 10)
-}
 
 export const GET = withAuth(async (_req, user) => {
   // Admin-only — flat role gate (not a per-resource ownership decision).
@@ -90,18 +85,12 @@ export const GET = withAuth(async (_req, user) => {
     tokensOut += usage.outputTokens ?? 0
   }
 
-  // Pre-seed every day in the window so the trend has no gaps for the chart.
-  const buckets = new Map<string, number>()
-  for (let i = 0; i < WINDOW_DAYS; i += 1) {
-    buckets.set(isoDay(new Date(windowStart.getTime() + i * DAY_MS)), 0)
-  }
-  for (const u of recentUsers) {
-    const key = isoDay(u.createdAt)
-    if (buckets.has(key)) buckets.set(key, (buckets.get(key) ?? 0) + 1)
-  }
-  const signupsByDay: SignupDay[] = Array.from(buckets.entries())
-    .map(([date, count]) => ({ date, count }))
-    .sort((a, b) => a.date.localeCompare(b.date))
+  // One bucket per Paris day (the day /admin/accounts shows), gaps filled.
+  const signupsByDay = bucketSignups(
+    recentUsers.map((u) => u.createdAt),
+    new Date(),
+    WINDOW_DAYS,
+  )
 
   return ok<AdminOverviewResponse>({
     totals: {
