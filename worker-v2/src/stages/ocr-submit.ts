@@ -68,10 +68,7 @@ export class OcrSubmitStage extends PipelineStage<DocReady, OcrBatchRef> {
       if (folios.length === 0) {
         return failDoc(this.docState, doc.docJobId, "ocr_submit_no_images");
       }
-      // The paid call: not for a cancelled run. The batch handle of an earlier
-      // run is kept and reused as ever (the work is already bought).
-      if (await ctx.isCancelled()) return { kind: "skip", reason: "cancelled" };
-      // Second guard, independent of the metadata stage's routing: only a doc
+      // A guard independent of the metadata stage's routing: only a doc
       // whose row carries the app's confirmation is ever sent to Mistral. A row
       // with no flag (opened before the column existed) is not confirmed.
       const row = await this.docState.get(doc.docJobId);
@@ -80,6 +77,9 @@ export class OcrSubmitStage extends PipelineStage<DocReady, OcrBatchRef> {
         ctx.log.warn("ocr_submit_not_confirmed", { ark: doc.ark, docJobId: doc.docJobId });
         return { kind: "skip", reason: PAID_OCR_NOT_CONFIRMED };
       }
+      // The paid call: not for a cancelled run. The batch handle of an earlier
+      // run is kept and reused as ever (the work is already bought).
+      if (await ctx.isCancelled()) return { kind: "skip", reason: "cancelled" };
       const { batchId } = await this.ocr.submitBatch({ ark: doc.ark, folios });
       handle = { batchId, folios: folios.map((f) => f.ordre) };
       await this.blob.putJson(keys.ocrBatch(doc.ark), handle);

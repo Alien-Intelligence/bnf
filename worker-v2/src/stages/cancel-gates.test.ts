@@ -125,6 +125,33 @@ test("ocr-submit: cancelled after the images are loaded → not submitted, no ba
   assert.deepEqual(emitted, []);
 });
 
+test("ocr-submit: cancelled while the confirmation is read → not submitted", async () => {
+  const q = new MemoryQueue();
+  const blob = new MemoryBlobStore();
+  let cancelled = false;
+  // The cancel lands during the stage's own read of the doc row.
+  class CancelDuringRead extends MemoryDocState {
+    override async get(docJobId: string) {
+      const row = await super.get(docJobId);
+      cancelled = true;
+      return row;
+    }
+  }
+  const ds = new CancelDuringRead();
+  const ocr = new FakeOcrEngine();
+  await readyRow(ds, "mistral");
+  await withImages(blob);
+  cancelled = false;
+  await collect<OcrBatchRef>(q, Q.ocrPoll);
+  const stage = new OcrSubmitStage(deps(q, blob, async () => cancelled), ocr, ds);
+  await stage.start();
+  await q.send(Q.ocrSubmit, docReady("mistral"));
+  await q.idle();
+
+  assert.equal(cancelled, true, "the row was read");
+  assert.deepEqual(ocr.submitted, []);
+});
+
 test("ocr-poll: a cancelled run's poll is dropped: no poll, no re-enqueue", async () => {
   const q = new MemoryQueue();
   const blob = new MemoryBlobStore();
