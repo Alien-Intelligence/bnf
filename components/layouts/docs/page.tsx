@@ -8,6 +8,8 @@ import Image from "next/image"
 import { useTranslations } from "next-intl"
 import type { ReactNode } from "react"
 import { Link } from "@/i18n/navigation"
+import { LayoutDocsMobileNav } from "@/components/layouts/docs/mobile-nav"
+import { LayoutDocsPager } from "@/components/layouts/docs/pager"
 import { LayoutWorkspaceLangToggle } from "@/components/layouts/workspace/lang-toggle"
 import { BRAND_ASSET, DOC_SLUGS, ROUTES, type DocSlug } from "@/lib/constants"
 import { cn } from "@/lib/utils"
@@ -24,14 +26,14 @@ export function LayoutDocsPage({ activeSlug, children }: LayoutDocsPageProps) {
 
   return (
     <div className="flex min-h-screen flex-col">
-      <header className="flex items-center justify-between gap-4 border-b px-6 py-3">
-        <Link href={ROUTES.docs} className="flex items-center gap-3">
+      <header className="flex items-center justify-between gap-3 border-b px-4 py-3 sm:px-6">
+        <Link href={ROUTES.docs} className="flex min-w-0 items-center gap-2 sm:gap-3">
           <Image
             src={BRAND_ASSET.ALIEN_LOGO.src}
             alt={tBrand("alien")}
             width={BRAND_ASSET.ALIEN_LOGO.width}
             height={BRAND_ASSET.ALIEN_LOGO.height}
-            className="h-5 w-auto opacity-90"
+            className="h-4 w-auto opacity-90 sm:h-5"
           />
           <span className="h-6 w-px bg-border" aria-hidden />
           <Image
@@ -39,14 +41,14 @@ export function LayoutDocsPage({ activeSlug, children }: LayoutDocsPageProps) {
             alt={tBrand("bnf")}
             width={BRAND_ASSET.BNF_LOGO.width}
             height={BRAND_ASSET.BNF_LOGO.height}
-            className="h-5.5 w-auto opacity-90"
+            className="h-[18px] w-auto opacity-90 sm:h-5.5"
           />
         </Link>
-        <div className="flex items-center gap-4">
+        <div className="flex shrink-0 items-center gap-3 sm:gap-4">
           <LayoutWorkspaceLangToggle />
           <Link
             href={ROUTES.signIn}
-            className="text-sm text-muted-foreground transition-colors hover:text-foreground"
+            className="whitespace-nowrap text-sm text-muted-foreground transition-colors hover:text-foreground"
           >
             {t("nav.signIn")}
           </Link>
@@ -75,7 +77,11 @@ export function LayoutDocsPage({ activeSlug, children }: LayoutDocsPageProps) {
             ))}
           </ul>
         </nav>
-        <main className="min-w-0 max-w-3xl flex-1">{children}</main>
+        <main className="min-w-0 max-w-3xl flex-1">
+          <LayoutDocsMobileNav activeSlug={activeSlug} />
+          {children}
+          {activeSlug ? <LayoutDocsPager slug={activeSlug} /> : null}
+        </main>
       </div>
     </div>
   )
