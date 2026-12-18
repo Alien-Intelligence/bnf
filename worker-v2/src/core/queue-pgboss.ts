@@ -328,6 +328,10 @@ export class PgBossQueue implements QueueClient {
     const bossPool = new Pool(this.poolConfig);
     this.bossPool = bossPool;
     const boss = new PgBoss({
+      // Off: the timekeeper creates its `__pgboss__send-it` queue through pg-boss's own
+      // createQueue, without our setup lock and without ACCESS EXCLUSIVE on pgboss.job
+      // (see createQueueLocked). Nothing here uses pg-boss schedules.
+      schedule: false,
       db: { executeSql: (text: string, values: unknown[]) => bossPool.query(text, values) },
     });
     boss.on("error", (err: Error) => console.error("[pg-boss] error:", err.message));
