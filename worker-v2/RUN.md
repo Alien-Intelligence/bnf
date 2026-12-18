@@ -10,7 +10,8 @@ This doc covers running it locally and the three acceptance gates from the goal.
 npm test          # 100+ unit tests + a full fake-mode integration run
 # The Postgres contract suite of the OCR backfill store (skipped by `npm test`
 # without a database). Point it at a Postgres YOU own — it applies schema.sql
-# (idempotent) and only touches rows under a unique test ARK prefix:
+# (idempotent; a boot whose schema.sql hash equals sandbox_ingest_v2.schema_applied
+# applies nothing and locks no table) and only touches rows under a unique test ARK prefix:
 WORKER_TEST_DATABASE_URL=postgresql://… npm run test:pg   # fails, never skips, without the URL
 npm run typecheck # tsc --noEmit, 0 errors
 ```
@@ -108,6 +109,52 @@ SELECT ark FROM "Document" WHERE "ocrAvailable" = false
 3. **80-doc run.** Confirm the BnF fetch bucket sustains the rate cap on all
    channels, the observability counters + ETA are correct, retries recover, and
    failures are isolated (no doc holds a slot hostage — the V1 killer).
+
+## Cancelling a run
+
+`POST /ingest/:id/cancel` (`:id` is the run id, else the app job id; body ignored):
+
+| Answer | Meaning |
+|---|---|
+| `200 { runId, state: "cancelled" }` | `ingest_run.cancelled_at` is committed (now, or earlier: idempotent) and the run's docs are `skipped` / `cancelled` |
+| `200 { runId, state: "finished", terminalDelivery }` | the result was already emitted or abandoned; nothing changed |
+| `404 { state: "unknown", error }` | no such run |
+| `5xx` | not confirmed: ask again |
+
+"Cancelled" means no delivery that has not already passed its last check starts a paid call.
+It does not mean the run is quiet: calls already sent finish and are paid (at most the
+describe calls in flight, the embed calls in flight, one Mistral batch submit per submit slot).
+The Mistral batch handle of a cancelled doc is kept (the work is bought, a later run reuses it).
+
+`POST /ingest` is atomic on the app job id: the run row and its doc rows commit together under a
+per-job advisory lock, so two concurrent submits of one job open one run and a failed doc insert
+leaves no run row. The terminal callback POST has a 30 s bound per attempt.
+
+## Paid OCR needs the app's confirmation
+
+`POST /ingest` carries `paidOcrArks`: the ARKs the app confirmed the Mistral spend for
+(a subset of `added`; any other entry is a 400). Absent = an app older than the field:
+read as an empty list, with a `ingest_without_paid_ocr_list` warning. The ingress writes
+the answer to `document_ingest_job_v2.paid_ocr_confirmed` (with `app_subtype` and
+`app_doc_type`, so a sweep re-seed rebuilds the same ref). A doc reaches the mistral lane
+only when `MISTRAL_OCR_ENABLED` is on AND its row says confirmed; `ocr-submit` checks the
+row again before `submitBatch`. NULL (a row opened before the column existed) is not
+confirmed: such a doc is skipped as `paid_ocr_not_confirmed`.
+
+The terminal event's `stats.documents` lists `registered` (ark, pages) and `notIndexed`
+(ark, reason); about 60 bytes per doc, so a 20 000-doc run stays near 1.2 MB.
+
+**Deploy order: the app deploys BEFORE the worker.** The worker reads the app's
+confirmation column (`paid_ocr_confirmed`, written from `paidOcrArks`) and treats a doc
+without it as unconfirmed, so a worker rolled ahead of the app skips every mistral-lane doc
+as `paid_ocr_not_confirmed`.
+
+**Deploy rule:** do not roll this worker while a run opened by the previous release is
+active and holds docs that still wait for the mistral lane (its rows have no confirmation).
+Roll when no run has `paid_ocr_confirmed IS NULL` docs in a non-terminal status:
+`SELECT count(*) FROM sandbox_ingest_v2.document_ingest_job_v2 WHERE paid_ocr_confirmed IS NULL AND status IN ('queued','planned','fetching','ready','processing')` is 0.
+(They are not lost if it is rolled anyway: they end `skipped` / `paid_ocr_not_confirmed`
+and come back with the next ingest.)
 
 ## Security posture
 

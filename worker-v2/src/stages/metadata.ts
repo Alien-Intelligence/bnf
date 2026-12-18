@@ -177,11 +177,21 @@ export class MetadataStage extends PipelineStage<DocRef, never> {
     }
 
     const meta = toMeta(info, doc);
-    const decision = classifyLane(info, { mistralEnabled: this.mistralEnabled });
+    // The consent is read from the doc ROW (written at ingress), not the queue
+    // payload: a re-seed or a redelivery cannot widen it. No row / NULL = no.
+    const row = await this.docState.get(doc.docJobId);
+    const decision = classifyLane(info, {
+      mistralEnabled: this.mistralEnabled,
+      paidOcrConfirmed: row?.paidOcrConfirmed === true,
+    });
     if (decision.kind === "skip") {
       await this.docState.setStatus(doc.docJobId, "skipped", { skipReason: decision.reason });
       return { kind: "skip", reason: decision.reason };
     }
+
+    // Resolving can wait on the shared manifest gate: the run may have been
+    // cancelled meanwhile, and the fan-out below is what starts the paid work.
+    if (await ctx.isCancelled()) return { kind: "skip", reason: "cancelled" };
 
     if (decision.lane === "text") {
       // An unknown count is not an empty document: say which one it is rather

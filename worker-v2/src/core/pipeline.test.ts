@@ -75,7 +75,7 @@ function deps(): {
   const { logger, lines } = createMemoryLogger();
   const blob = new MemoryBlobStore();
   const queue = new MemoryQueue();
-  return { deps: { queue, blob, log: logger }, queue, lines };
+  return { deps: { queue, blob, isCancelled: async () => false, log: logger }, queue, lines };
 }
 
 const DOC: DocRef = { projectId: "p1", docJobId: "d1", ark: "ark:/12148/btv1b1" };
@@ -206,7 +206,7 @@ class OrderQueue extends MemoryQueue {
 test("start() declares EVERY stage's input-queue policy before any stage starts working", async () => {
   const { logger } = createMemoryLogger();
   const queue = new OrderQueue();
-  const base = { queue, blob: new MemoryBlobStore(), log: logger };
+  const base = { queue, blob: new MemoryBlobStore(), isCancelled: async () => false, log: logger };
   await new Pipeline(queue, [new HeadStage(base), new TailStage(base)], logger).start();
   assert.deepEqual(queue.calls, [
     `declare ${Q.metadata}`,
@@ -219,7 +219,7 @@ test("start() declares EVERY stage's input-queue policy before any stage starts 
 test("declareQueues() registers every stage's policy and starts no worker", async () => {
   const { logger } = createMemoryLogger();
   const queue = new OrderQueue();
-  const base = { queue, blob: new MemoryBlobStore(), log: logger };
+  const base = { queue, blob: new MemoryBlobStore(), isCancelled: async () => false, log: logger };
   new Pipeline(queue, [new HeadStage(base), new TailStage(base)], logger).declareQueues();
   assert.deepEqual(queue.calls, [`declare ${Q.metadata}`, `declare ${Q.fetchAlto}`]);
 });

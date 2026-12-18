@@ -38,6 +38,7 @@ import {
   etaParts,
 } from "@/lib/ingest/stage-narrative"
 import { INGEST_PROGRESS_MIN_PCT, ROUTES } from "@/lib/constants"
+import { formatUsd } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { INGEST_STATUS, type PaidOcrEstimate } from "@/models/ingest/schema"
 import type { IngestDeltaPreview } from "@/models/ingest/types"
@@ -666,6 +667,7 @@ function AdvancedDisclosure({
   onTogglePaidOcr: () => void
 }) {
   const t = useTranslations("ingest.panel.advanced")
+  const format = useFormatter()
   const [open, setOpen] = useState(false)
 
   return (
@@ -696,7 +698,7 @@ function AdvancedDisclosure({
           <div>
             <div className="mono-eyebrow">{t("costLabel")}</div>
             <div className="mt-0.5 font-mono text-base font-semibold text-warning tabular-nums">
-              {t("cost", { cost: paidOcr.usd.toFixed(2) })}
+              {t("cost", { cost: formatUsd(format, paidOcr.usd) })}
             </div>
           </div>
           <span className="flex-1" />
@@ -713,7 +715,7 @@ function AdvancedDisclosure({
           ) : (
             <span className="text-xs font-medium text-warning">
               {t("overBudget", {
-                ceiling: paidOcrBudget.ceilingUsd.toFixed(0),
+                ceiling: formatUsd(format, paidOcrBudget.ceilingUsd, true),
               })}
             </span>
           )}
@@ -723,8 +725,8 @@ function AdvancedDisclosure({
         </p>
         <p className="mt-1 font-mono text-[11px] tabular-nums text-neutral-600">
           {t("budget", {
-            spent: paidOcrBudget.spentUsd.toFixed(2),
-            ceiling: paidOcrBudget.ceilingUsd.toFixed(2),
+            spent: formatUsd(format, paidOcrBudget.spentUsd),
+            ceiling: formatUsd(format, paidOcrBudget.ceilingUsd),
           })}
         </p>
       </CollapsibleContent>

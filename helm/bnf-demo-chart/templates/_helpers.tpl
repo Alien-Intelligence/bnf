@@ -322,11 +322,17 @@ so a bad value fails `helm template` instead of crash-looping the pod.
 
 {{/*
 The app's BNF_MAIL: one JSON object, every key required (lib/mail/config.ts
-parses it strictly). A missing key, or a sendTimeoutMs that is not a whole
+parses it strictly). A missing or unknown key, or a sendTimeoutMs that is not a whole
 number in 1..60000, fails `helm template` instead of the pod's boot check.
 */}}
 {{- define "bnf-demo.bnfMailJson" -}}
 {{- $m := required "config.mail is required" .Values.config.mail -}}
+{{- $known := list "senderAddress" "senderName" "replyTo" "delegatedUser" "sendTimeoutMs" -}}
+{{- range $key := keys $m | sortAlpha -}}
+{{- if not (has $key $known) -}}
+{{- fail (printf "config.mail.%s is not a known key (the app refuses unknown BNF_MAIL keys; known: %s)" $key (join ", " $known)) -}}
+{{- end -}}
+{{- end -}}
 {{- $out := dict -}}
 {{- range $key := list "senderAddress" "senderName" "replyTo" "delegatedUser" -}}
 {{- $v := required (printf "config.mail.%s is required" $key) (index $m $key) -}}

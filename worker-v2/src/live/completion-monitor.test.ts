@@ -107,7 +107,7 @@ test("checkRun on a canceled run does nothing (dead-callback give-up is honored)
   await runStore.create(baseRun("r1", 1));
   await docState.upsertDoc({ docJobId: "d1", projectId: "p1", ark: "ark:/12148/a", runId: "r1" });
   await docState.setStatus("d1", "done");
-  await runStore.markCanceled("r1"); // simulates the emitter having abandoned this run
+  await runStore.cancel("r1"); // simulates the emitter having abandoned this run
 
   const emitted = await monitor.checkRun("r1");
   assert.equal(emitted, false);

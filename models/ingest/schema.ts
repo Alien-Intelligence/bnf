@@ -26,6 +26,23 @@ export function isIngestStatus(value: string): value is IngestStatus {
   return (Object.values(INGEST_STATUS) as string[]).includes(value)
 }
 
+/**
+ * Why the worker left a document out of the index (`skipped`, with this reason),
+ * as the terminal event's `documents.notIndexed[].reason` reports it. PERMANENT
+ * reasons describe the document itself: it can never be indexed as it is, so it
+ * leaves the delta (indexedAt is stamped, as it always was for a skip). Every
+ * other reason (paid OCR not confirmed, a cancel, a quota, anything new) is
+ * about this run, not the document: it stays in the delta, with the reason in
+ * `Document.indexError`.
+ */
+export const INGEST_PERMANENT_SKIP_REASONS: ReadonlySet<string> = new Set([
+  "not_digitized",
+  "no_pages",
+  "page_count_unknown",
+  "metadata_unavailable",
+  "no_ocr_and_not_single_image",
+])
+
 export const INGEST_STAGE = {
   EXTRACT: "extract",
   CHUNK: "chunk",

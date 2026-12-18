@@ -55,14 +55,13 @@ ALTER TABLE sandbox_ingest_v2.ingest_run
 ALTER TABLE sandbox_ingest_v2.ingest_run
   ADD COLUMN IF NOT EXISTS terminal_abandoned boolean NOT NULL DEFAULT false;
 
--- Backfill for rows given up before the column existed. Only the callback
--- give-up increments terminal_post_failures before setting canceled; a user
--- cancel does not touch the counter. Once redelivered (canceled cleared) or
--- newly given up (flag set) a row never matches again, so this is safe on
--- every boot.
-UPDATE sandbox_ingest_v2.ingest_run
-   SET terminal_abandoned = true
- WHERE canceled AND NOT terminal_emitted AND terminal_post_failures > 0 AND NOT terminal_abandoned;
+-- cancelled_at: when a USER cancel stopped the run (POST /ingest/:id/cancel).
+-- The stage gate (core/stage.ts) reads it through the doc row: a delivery for a
+-- doc of a cancelled run makes no paid call. `canceled` stays set with it, so an
+-- overlapping old worker still suppresses the terminal callback. NULL = not
+-- cancelled by a user (including every row written before this column).
+ALTER TABLE sandbox_ingest_v2.ingest_run
+  ADD COLUMN IF NOT EXISTS cancelled_at timestamptz;
 
 CREATE TABLE IF NOT EXISTS sandbox_ingest_v2.document_ingest_job_v2 (
   doc_job_id     text PRIMARY KEY,
@@ -106,6 +105,19 @@ ALTER TABLE sandbox_ingest_v2.document_ingest_job_v2
   ADD COLUMN IF NOT EXISTS pages_dropped integer NOT NULL DEFAULT 0;
 ALTER TABLE sandbox_ingest_v2.document_ingest_job_v2
   ADD COLUMN IF NOT EXISTS drop_reason text;
+
+-- Paid-OCR confirmation and the app's own typing of the doc (WP08.3). Nullable
+-- and additive: NULL = a row opened before these existed, read as "not
+-- confirmed" (nothing is paid for it) and "no app typing". paid_ocr_confirmed is
+-- the app's per-doc consent to the Mistral spend (the ARK was in the request's
+-- paidOcrArks); app_subtype / app_doc_type are what the ingress put on the
+-- queued DocRef, kept on the row so a sweep re-seed does not lose them.
+ALTER TABLE sandbox_ingest_v2.document_ingest_job_v2
+  ADD COLUMN IF NOT EXISTS paid_ocr_confirmed boolean;
+ALTER TABLE sandbox_ingest_v2.document_ingest_job_v2
+  ADD COLUMN IF NOT EXISTS app_subtype text;
+ALTER TABLE sandbox_ingest_v2.document_ingest_job_v2
+  ADD COLUMN IF NOT EXISTS app_doc_type text;
 
 CREATE INDEX IF NOT EXISTS document_ingest_job_v2_project_status_idx
   ON sandbox_ingest_v2.document_ingest_job_v2 (project_id, status);

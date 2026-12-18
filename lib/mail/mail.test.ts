@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { describe, it } from "node:test"
 
 import { assertBootMailEnv, parseMailConfig, parseServiceAccountKey, type MailConfig } from "./config"
@@ -253,6 +254,29 @@ describe("assertBootMailEnv", () => {
   })
 })
 
+describe(".env.example", () => {
+  /** The KEY=value lines of .env.example (comments and blanks skipped). */
+  function envExample(): Record<string, string> {
+    const env: Record<string, string> = {}
+    for (const line of readFileSync(".env.example", "utf8").split("\n")) {
+      const match = /^([A-Z][A-Z0-9_]*)=(.*)$/.exec(line)
+      if (match) env[match[1]] = match[2]
+    }
+    return env
+  }
+
+  it("ships a BNF_MAIL that parses", () => {
+    assert.doesNotThrow(() => parseMailConfig(envExample()))
+  })
+
+  it("ships a MAIL_SERVICE_ACCOUNT_KEY placeholder the boot check refuses, naming it", () => {
+    assert.throws(
+      () => assertBootMailEnv(envExample()),
+      (err: unknown) => err instanceof MailConfigError && err.message.includes("MAIL_SERVICE_ACCOUNT_KEY"),
+    )
+  })
+})
+
 describe("parseMailConfig", () => {
   const valid = JSON.stringify(CONFIG)
 
@@ -270,7 +294,7 @@ describe("parseMailConfig", () => {
     assert.throws(() => parseMailConfig({ BNF_MAIL: JSON.stringify(rest) }), /replyTo/)
     assert.throws(
       () => parseMailConfig({ BNF_MAIL: JSON.stringify({ ...CONFIG, extra: 1 }) }),
-      MailConfigError,
+      (err: unknown) => err instanceof MailConfigError && err.message.includes(`Unrecognized key: "extra"`),
     )
     assert.throws(
       () => parseMailConfig({ BNF_MAIL: JSON.stringify({ ...CONFIG, sendTimeoutMs: 60_001 }) }),

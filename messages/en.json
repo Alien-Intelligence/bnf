@@ -628,7 +628,10 @@
           "ocrFailed": "Transcription did not complete",
           "partialPages": "Too many pages failed for a reliable result",
           "rateLimited": "BnF quota reached: document dropped",
-          "indexFailed": "Indexing failed after several attempts"
+          "indexFailed": "Indexing failed after several attempts",
+          "paidOcrNotConfirmed": "Paid OCR was not confirmed for this document: it was not indexed",
+          "cancelled": "Ingestion was cancelled before this document was indexed",
+          "quota": "Quota reached before this document could be indexed"
         }
       }
     },
@@ -1064,12 +1067,12 @@
         "explain": "{count, plural, one {# text document in your selection has no readable text} other {# text documents in your selection have no readable text}}. A paid OCR service can make them consultable.",
         "docsLabel": "Documents concerned",
         "costLabel": "Maximum cost",
-        "cost": "up to ${cost}",
+        "cost": "up to {cost}",
         "enable": "Enable",
         "enabled": "OCR included ✓",
-        "overBudget": "Cost exceeds the budget (${ceiling})",
+        "overBudget": "Cost exceeds the budget ({ceiling})",
         "footnote": "Billed per page, outside your subscription. The amount is a maximum: a document whose page count is not known yet (such as a press issue) is counted at 300 folios, and the confirmed amount is what is charged.",
-        "budget": "Platform budget: ${spent} / ${ceiling} used"
+        "budget": "Platform budget: {spent} / {ceiling} used"
       },
       "tech": {
         "toggle": "Technical details",
@@ -1098,12 +1101,12 @@
     },
     "paidOcr": {
       "confirmTitle": "On-demand OCR",
-      "confirmBody": "{count, plural, one {# digitized document without an OCR layer will be transcribed} other {# digitized documents without an OCR layer will be transcribed}} via Mistral OCR. This has a cost for the platform of up to ${cost} (a document with an unknown page count is counted at 300 folios, and the confirmed amount is what is charged) — please use it sparingly. Start OCR?",
+      "confirmBody": "{count, plural, one {# digitized document without an OCR layer will be transcribed} other {# digitized documents without an OCR layer will be transcribed}} via Mistral OCR. This has a cost for the platform of up to {cost} (a document with an unknown page count is counted at 300 folios, and the confirmed amount is what is charged) — please use it sparingly. Start OCR?",
       "confirm": "Confirm & start",
       "confirming": "Starting…",
       "dismiss": "Cancel",
       "budgetTitle": "OCR budget exceeded",
-      "budgetBody": "This transcription (up to ${cost}) would exceed the project's OCR budget (already spent ${spent} of a ${ceiling} cap).",
+      "budgetBody": "This transcription (up to {cost}) would exceed the project's OCR budget (already spent {spent} of a {ceiling} cap).",
       "close": "Close"
     },
     "queue": {

@@ -63,7 +63,7 @@ test("shutdown in main.ts order: a delivery stuck on a gate is handed back befor
   // One token, already spent: the delivery waits on the gate (~60 s) when shutdown starts.
   const gate = new RateLimiter({ ratePerMin: 1, burst: 1 });
   await gate.acquire(new AbortController().signal);
-  const stage = new GatedStage({ queue, blob: new MemoryBlobStore(), log: logger }, gate);
+  const stage = new GatedStage({ queue, blob: new MemoryBlobStore(), isCancelled: async () => false, log: logger }, gate);
   await stage.start();
   await queue.send(IN_Q, { ark: "ark:/12148/a" });
   queue.started = true;
@@ -101,7 +101,7 @@ test("a hand-back keeps the attempt history: attempt 2 stuck on its gate is re-s
   const { logger } = createMemoryLogger();
   // One token: attempt 1 takes it and fails; attempt 2 waits on the gate.
   const gate = new RateLimiter({ ratePerMin: 1, burst: 1 });
-  const stage = new FailsOnceStage({ queue, blob: new MemoryBlobStore(), log: logger }, gate);
+  const stage = new FailsOnceStage({ queue, blob: new MemoryBlobStore(), isCancelled: async () => false, log: logger }, gate);
   await stage.start();
   queue.started = true;
   await queue.send(IN_Q, { ark: "ark:/12148/b" });

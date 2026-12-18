@@ -7,8 +7,9 @@
 // the subtitle). Header/tabs/main wrapper come from the admin layout.
 
 import { Download } from "lucide-react"
-import { useLocale, useTranslations } from "next-intl"
+import { useFormatter, useLocale, useTranslations } from "next-intl"
 import { useAdminOcr } from "@/hooks/api/admin"
+import { formatDay } from "@/lib/format"
 import { CardSharedStat } from "@/components/cards/shared/stat"
 import { Card, CardContent } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
@@ -31,8 +32,8 @@ export function AdminOcrClient() {
   const fmt = (n: number) => n.toLocaleString(locale)
   const usd = (n: number) =>
     n.toLocaleString(locale, { style: "currency", currency: "USD" })
-  const fmtDate = (iso: string) =>
-    new Date(iso).toLocaleDateString(locale, { dateStyle: "medium" })
+  const format = useFormatter()
+  const fmtDate = (iso: string) => formatDay(format, iso)
 
   const { data, isLoading, isError, refetch } = useAdminOcr()
 

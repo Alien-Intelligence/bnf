@@ -19,7 +19,7 @@
 import { after, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { Pool } from "pg";
+import { Client, Pool } from "pg";
 
 import { pgPoolConfig } from "../config.js";
 import { shutdownWorker } from "../shutdown.js";
@@ -29,8 +29,10 @@ import {
   FETCH_ORDER_COLUMNS,
   FETCHABLE_BELOW_STATE,
   fetchOrderIndexName,
+  lockQueueSetup,
   PGBOSS_SCHEMA,
   PgBossQueue,
+  QUEUE_SETUP_LOCK_KEY,
 } from "./queue-pgboss.js";
 import { RateLimiter } from "./rate.js";
 import { PipelineStage, type StageDeps } from "./stage.js";
@@ -49,15 +51,28 @@ function freshQueue(label: string): string {
   return name;
 }
 
+/** How long the cleanup waits for the setup lock: a worker's whole index build. */
+const CLEANUP_LOCK_WAIT_MS = 60_000;
+
 after(async () => {
-  if (!pool) return;
-  for (const name of queues) {
-    // pg-boss's delete_queue drops the partition only once it holds no job.
-    await pool.query("DELETE FROM pgboss.job WHERE name = $1", [name]);
-    // A queue a case never created (the undeclared send) has no row to drop.
-    await pool.query("SELECT pgboss.delete_queue(name) FROM pgboss.queue WHERE name = $1", [name]);
+  if (!pool || !PG_URL) return;
+  // Under the setup lock every worker takes to create a queue: another test file
+  // creating one on this database would deadlock with delete_queue otherwise.
+  const client = new Client(pgPoolConfig(PG_URL));
+  await client.connect();
+  try {
+    await lockQueueSetup(client, Date.now() + CLEANUP_LOCK_WAIT_MS, CLEANUP_LOCK_WAIT_MS);
+    for (const name of queues) {
+      // pg-boss's delete_queue drops the partition only once it holds no job.
+      await client.query("DELETE FROM pgboss.job WHERE name = $1", [name]);
+      // A queue a case never created (the undeclared send) has no row to drop.
+      await client.query("SELECT pgboss.delete_queue(name) FROM pgboss.queue WHERE name = $1", [name]);
+    }
+    await client.query("SELECT pg_advisory_unlock(hashtext($1))", [QUEUE_SETUP_LOCK_KEY]);
+  } finally {
+    await client.end();
+    await pool.end();
   }
-  await pool.end();
 });
 
 async function until(what: string, check: () => Promise<boolean>, ms = 30_000): Promise<void> {
@@ -243,7 +258,7 @@ describe("PgBossQueue on a real pg-boss", { skip: pool ? undefined : "WORKER_TES
     const first = new PgBossQueue(pgPoolConfig(PG_URL));
     await first.start();
     const gate = new RateLimiter({ ratePerMin: 1, burst: 1 });
-    const stage1 = new FlakyStage({ queue: first, blob: new MemoryBlobStore(), log: logger }, name, gate);
+    const stage1 = new FlakyStage({ queue: first, blob: new MemoryBlobStore(), isCancelled: async () => false, log: logger }, name, gate);
     await stage1.start();
     await first.send(name, { ark: "ark:/12148/h" });
     await until("attempt 2 to wait on the gate", async () => {
@@ -279,7 +294,7 @@ describe("PgBossQueue on a real pg-boss", { skip: pool ? undefined : "WORKER_TES
     await second.start();
     const open = new RateLimiter({ ratePerMin: 6_000, burst: 10 });
     try {
-      const stage2 = new FlakyStage({ queue: second, blob: new MemoryBlobStore(), log: logger }, name, open);
+      const stage2 = new FlakyStage({ queue: second, blob: new MemoryBlobStore(), isCancelled: async () => false, log: logger }, name, open);
       await stage2.start();
       await until("the copy to fail terminally", async () => {
         const { rows } = await pool.query<{ state: string }>(

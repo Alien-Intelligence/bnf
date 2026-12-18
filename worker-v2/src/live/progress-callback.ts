@@ -30,7 +30,7 @@
 import crypto from "node:crypto";
 
 import type { Logger } from "../core/types.js";
-import type { DocStateStore, DroppedPagesDoc, FailedDoc } from "../domain/doc-state.js";
+import type { DocStateStore, DroppedPagesDoc, FailedDoc, RunDocuments } from "../domain/doc-state.js";
 import type { DocStatus } from "../domain/doc-state.js";
 import type { IngestRun, RunStore } from "../domain/run.js";
 
@@ -50,6 +50,14 @@ export interface TerminalStats {
    * models/ingest/service.ts).
    */
   errors: Array<{ ark: string; stage: string; reason: string; warning?: true }>;
+  /**
+   * Where each doc ended (WP08.3): `registered` = in the index (with its page
+   * count), `notIndexed` = skipped, with the skip reason. The app stamps a
+   * document's `indexedAt` from `registered` (and from `notIndexed` entries whose
+   * reason is permanent), never from "it was in the request and did not fail".
+   * Failed docs are not listed: they are in `errors[]`.
+   */
+  documents: RunDocuments;
 }
 
 /** The terminal ClusterProgressEvent (the app contract's two terminal variants). */
@@ -96,6 +104,10 @@ export function buildTerminalEvent(input: {
   /** `done` docs that lost pages to the OCR honesty drop (F13) — optional so
    *  existing callers/tests that predate the warning channel still compile. */
   warningDocs?: DroppedPagesDoc[];
+  /** Where each doc ended (`stats.documents`). Optional like `warningDocs`, for
+   *  callers that predate it; the emitter always passes it. Omitted = empty
+   *  lists, which makes the app index nothing from this event — the safe side. */
+  documents?: RunDocuments;
   chunksWritten: number;
 }): TerminalEvent {
   const { counts, failedDocs, chunksWritten } = input;
@@ -122,6 +134,7 @@ export function buildTerminalEvent(input: {
     failed,
     skipped,
     errors,
+    documents: input.documents ?? { registered: [], notIndexed: [] },
   };
 
   if (done > 0 || failed === 0) {
@@ -144,6 +157,12 @@ export interface TerminalEmitterOpts {
   /** Injectable fetch for tests; defaults to the global fetch. */
   fetchFn?: typeof fetch;
   /**
+   * Wall-clock bound of ONE POST attempt, response included (default 30 s, the
+   * app's own request ceiling). A hung app would otherwise park the emitter,
+   * and every sweep that awaits the emit, for ever.
+   */
+  attemptTimeoutMs?: number;
+  /**
    * How many times `emit` may fail (across every call — the reconciler sweep
    * retries a released latch every RECONCILER_INTERVAL_MS) before the run is
    * marked canceled instead of retried again (default 120, matching
@@ -158,6 +177,7 @@ export class TerminalEmitter {
   private readonly backoffMs: number;
   private readonly fetchFn: typeof fetch;
   private readonly maxCallbackFailures: number;
+  private readonly attemptTimeoutMs: number;
 
   constructor(
     private readonly docState: DocStateStore,
@@ -169,6 +189,7 @@ export class TerminalEmitter {
     this.backoffMs = opts.backoffMs ?? 500;
     this.fetchFn = opts.fetchFn ?? fetch;
     this.maxCallbackFailures = opts.maxCallbackFailures ?? 120;
+    this.attemptTimeoutMs = opts.attemptTimeoutMs ?? 30_000;
   }
 
   /**
@@ -181,12 +202,14 @@ export class TerminalEmitter {
     const counts = await this.docState.statusCounts({ runId: run.runId });
     const failedDocs = await this.docState.listFailedDocs(run.runId);
     const warningDocs = await this.docState.listDoneWithDrops(run.runId);
+    const documents = await this.docState.listRunDocuments(run.runId);
     const chunksWritten = await this.docState.donePageCount(run.runId);
     const event = buildTerminalEvent({
       totalDocs: run.totalDocs,
       counts,
       failedDocs,
       warningDocs,
+      documents,
       chunksWritten,
     });
 
@@ -245,6 +268,7 @@ export class TerminalEmitter {
             "x-callback-signature": signature,
           },
           body,
+          signal: AbortSignal.timeout(this.attemptTimeoutMs),
         });
         if (res.ok) return;
         lastErr = new Error(`callback returned ${res.status} ${res.statusText}`);

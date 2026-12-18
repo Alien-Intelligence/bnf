@@ -58,7 +58,7 @@ async function setup(spec: FakeDocSpec): Promise<Harness> {
     { concurrency: 1 },
   );
 
-  const deps = { queue: q, blob, log: logger };
+  const deps = { queue: q, blob, isCancelled: async () => false, log: logger };
   await new FetchAltoStage(deps, bnf, undefined, { concurrency: 4 }).start();
   await new FetchImageStage(deps, bnf, undefined, { concurrency: 4 }).start();
 

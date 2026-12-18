@@ -77,11 +77,27 @@ export class DescribeStage extends PipelineStage<DocReady, PreparedDoc> {
     // Describe folios CONCURRENTLY, bounded by the shared callGate (so a 30-folio
     // doc fans out instead of crawling 1-at-a-time, without exceeding the vision
     // provider's safe concurrency). A failed folio is dropped (null), not fatal.
+    let cancelled = false;
     const results = await Promise.all(
       doc.folios.map((ordre) =>
         this.callGate.run(async (): Promise<PreparedPage | null> => {
+          // Each call is paid: stop at the delivery ceiling and for a cancelled
+          // run. A throw here (ceiling, or the check itself failing) ends the
+          // delivery; it is not a folio failure. This first check only spares
+          // the image read of a run already cancelled.
+          ctx.signal.throwIfAborted();
+          if (cancelled || (await ctx.isCancelled())) {
+            cancelled = true;
+            return null;
+          }
           const image = await this.blob.getBytes(keys.image(doc.ark, ordre));
           if (!image) return null;
+          // The check that counts: the last await before the paid call, so a
+          // cancel landing during the image read still stops it.
+          if (cancelled || (await ctx.isCancelled())) {
+            cancelled = true;
+            return null;
+          }
           try {
             const text = await this.describer.describe({ ark: doc.ark, ordre, image, meta: doc.meta });
             return text.trim().length > 0 ? { ordre, text } : null;
@@ -96,6 +112,9 @@ export class DescribeStage extends PipelineStage<DocReady, PreparedDoc> {
         }),
       ),
     );
+    // A cancelled run leaves no trace: keys.pages(ark) is shared by every project
+    // and is a permanent resume point, partial pages there would be served for ever.
+    if (cancelled) return { kind: "skip", reason: "cancelled" };
     // Folios may finish out of order; restore folio order for citation accuracy.
     const pages: PreparedPage[] = results
       .filter((p): p is PreparedPage => p !== null)

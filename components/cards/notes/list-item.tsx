@@ -7,7 +7,7 @@
 
 import { FileText } from "lucide-react"
 import { useTranslations } from "next-intl"
-import { formatRelativeFr } from "@/lib/format"
+import { useRelativeTime } from "@/hooks/use-relative-time"
 import { cn } from "@/lib/utils"
 import type { NoteListItem } from "@/models/notes/schema"
 
@@ -19,6 +19,7 @@ interface CardNoteListItemProps {
 
 export function CardNoteListItem({ note, isActive, onClick }: CardNoteListItemProps) {
   const t = useTranslations("research.artefacts")
+  const relativeTime = useRelativeTime()
 
   return (
     <button
@@ -43,7 +44,7 @@ export function CardNoteListItem({ note, isActive, onClick }: CardNoteListItemPr
         <span className="block truncate font-mono text-[9.5px] text-muted-foreground">
           {t("meta", {
             count: note.citationCount,
-            time: formatRelativeFr(note.updatedAt),
+            time: relativeTime(note.updatedAt),
           })}
         </span>
       </span>

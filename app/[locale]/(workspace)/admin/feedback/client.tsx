@@ -7,8 +7,9 @@
 // come from the admin layout. Loading / error / empty / data are distinct.
 
 import { Download, ExternalLink, LineChart } from "lucide-react"
-import { useLocale, useTranslations } from "next-intl"
+import { useFormatter, useTranslations } from "next-intl"
 import { useAdminFeedback } from "@/hooks/api/admin"
+import { formatDay } from "@/lib/format"
 import { Link } from "@/i18n/navigation"
 import { ROUTES } from "@/lib/constants"
 import { FEEDBACK_TARGET } from "@/models/feedback/schema"
@@ -43,11 +44,8 @@ export function AdminFeedbackClient() {
   const tRating = useTranslations("admin.rating")
   const tTarget = useTranslations("admin.target")
   const tCommon = useTranslations("common")
-  const locale = useLocale()
-  const fmtDate = (iso: string) =>
-    new Date(iso).toLocaleDateString(locale, {
-      dateStyle: "medium",
-    })
+  const format = useFormatter()
+  const fmtDate = (iso: string) => formatDay(format, iso)
 
   const { data, isLoading, isError, refetch } = useAdminFeedback()
   const feedback = data?.feedback ?? []

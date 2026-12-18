@@ -62,6 +62,10 @@ export const FakeClusterRunner = {
             fakeMode: true,
             addedCount: req.added.length,
             removedCount: req.removed.length,
+            documents: {
+              registered: req.added.map((d) => ({ ark: d.ark, pages: 1 })),
+              notIndexed: [],
+            },
           },
         })
       } catch (e) {

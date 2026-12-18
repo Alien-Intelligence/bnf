@@ -78,6 +78,25 @@ export const POST = withAuth(async (req, user, bouncer, ctx) => {
    `added_count`, `removed_count`, `targetVersionId`, `baseVersionId`.
 7. Enqueues the job onto the runner.
 
+**Paid OCR is confirmed per document.** The request to the worker always carries
+`paidOcrArks`: the ARKs (a subset of `added`) the librarian confirmed the paid-OCR
+spend for, empty when none. The worker pays Mistral for a document only when its
+ARK is listed, whatever the project's switch says and whatever the document turns
+out to be: a document whose metadata was unresolved when the delta was computed is
+sent to the worker (it may have text) but is never listed. A retry lists only the
+ARKs the source job had confirmed.
+
+The terminal event's `stats.documents` says where each document ended:
+`registered: [{ ark, pages }]` (in the index) and `notIndexed: [{ ark, reason }]`
+(skipped, with the worker's reason). `Document.indexedAt` is stamped from
+`registered`, and from `notIndexed` entries whose reason is permanent
+(`not_digitized`, `no_pages`, `page_count_unknown`, `metadata_unavailable`,
+`no_ocr_and_not_single_image`). Any other reason (`paid_ocr_not_confirmed`,
+`cancelled`, `quota`, anything new) leaves `indexedAt` null and the reason in
+`indexError`: the document stays in the next delta. The lists are not stored on
+`ingest_job.stats`. A worker that sends no `documents` (older than the field) is
+read as before: every added ARK that did not fail is indexed.
+
 ## The runner contract
 
 The runner technology is 🔶 (a queue + worker framework, a workflow engine,
@@ -172,6 +191,21 @@ signal and stop within ~30s 🔶. Partial writes are tolerated:
   already-written (chunk idempotency).
 - The next successful job reconciles: chunks for ARKs still in the corpus
   remain; the index is left consistent.
+
+### What the worker does on a cancel
+
+`POST /ingest/:id/cancel` on the worker (`:id` = run id, else app job id) answers
+`200 { runId, state: "cancelled" }` (also when already cancelled),
+`200 { runId, state: "finished", terminalDelivery }` (the result was already
+emitted or abandoned: the run is untouched) or `404 { state: "unknown" }`.
+"Cancelled" means `ingest_run.cancelled_at` is committed: every stage checks it
+(through the doc row) at the start of a delivery, after its rate-gate wait and
+immediately before each paid or irreversible call, and drops the doc with skip
+reason `cancelled`. Calls already sent to a provider finish and are paid. A
+doc that was being described leaves no `pages` artifact (that key is shared by
+every project). A cancelled doc leaves `skipped` only for `done`. Rule: a new
+stage that makes a paid or irreversible call calls `ctx.isCancelled()` right
+before it.
 
 ## Progress reporting
 

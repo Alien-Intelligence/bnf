@@ -93,10 +93,7 @@ export function AdminOverviewClient() {
               <CardTitle className="text-base">{t("signups")}</CardTitle>
             </CardHeader>
             <CardContent>
-              <ChartAdminSignupsTrend
-                data={data.signupsByDay}
-                locale={locale}
-              />
+              <ChartAdminSignupsTrend data={data.signupsByDay} />
             </CardContent>
           </Card>
 

@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { useTranslations } from "next-intl"
-import { formatRelativeFr } from "@/lib/format"
+import { useRelativeTime } from "@/hooks/use-relative-time"
 import type { AppSession } from "@/models/sessions/schema"
 
 interface CardSessionListItemProps {
@@ -21,11 +21,12 @@ export function CardSessionListItem({
   onArchive,
 }: CardSessionListItemProps) {
   const t = useTranslations("sessions.list")
+  const formatRelativeTime = useRelativeTime()
   const [isRenaming, setIsRenaming] = useState(false)
   const [renameValue, setRenameValue] = useState(session.title)
   const [menuOpen, setMenuOpen] = useState(false)
 
-  const relativeTime = formatRelativeFr(session.updatedAt)
+  const relativeTime = formatRelativeTime(session.updatedAt)
 
   const handleRenameSubmit = () => {
     const trimmed = renameValue.trim()

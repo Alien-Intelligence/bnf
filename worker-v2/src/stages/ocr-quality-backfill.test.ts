@@ -63,7 +63,7 @@ async function setup(
       acquired += 1;
     },
   };
-  const stage = new OcrQualityBackfillStage({ queue: q, blob, log: logger }, bnf, store, rate, {
+  const stage = new OcrQualityBackfillStage({ queue: q, blob, isCancelled: async () => false, log: logger }, bnf, store, rate, {
     concurrency: 1,
     rateWaitMs: opts.rateWaitMs ?? 1_000,
   });

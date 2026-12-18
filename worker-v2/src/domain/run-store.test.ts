@@ -64,7 +64,7 @@ function contract(name: string, make: () => Promise<RunStore>, opts: { skip?: st
       const store = await make();
       const i = input();
       await store.create(i);
-      await store.markCanceled(i.runId);
+      await store.cancel(i.runId);
       const run = (await store.get(i.runId))!;
       assert.equal(run.canceled, true);
       assert.equal(run.terminalAbandoned, false);
@@ -73,8 +73,46 @@ function contract(name: string, make: () => Promise<RunStore>, opts: { skip?: st
       const j = input();
       await store.create(j);
       for (let n = 0; n < 5; n++) await store.incrementTerminalPostFailures(j.runId);
-      await store.markCanceled(j.runId);
+      await store.cancel(j.runId);
       assert.equal((await store.get(j.runId))!.terminalAbandoned, false);
+    });
+
+    test("cancel: pending → cancelled, cancelledAt kept from the first cancel; emitted or abandoned → finished, untouched; unknown", async () => {
+      const store = await make();
+      const i = input();
+      await store.create(i);
+      assert.equal((await store.get(i.runId))!.cancelledAt, null);
+      assert.equal(await store.cancel(i.runId), "cancelled");
+      const first = (await store.get(i.runId))!.cancelledAt;
+      assert.ok(first instanceof Date);
+      assert.equal(await store.cancel(i.runId), "cancelled", "idempotent");
+      assert.equal((await store.get(i.runId))!.cancelledAt?.getTime(), first.getTime());
+
+      const emitted = input();
+      await store.create(emitted);
+      await store.markTerminalEmitted(emitted.runId);
+      assert.equal(await store.cancel(emitted.runId), "finished");
+      const afterEmit = (await store.get(emitted.runId))!;
+      assert.equal(afterEmit.canceled, false);
+      assert.equal(afterEmit.cancelledAt, null);
+
+      const abandoned = input();
+      await store.create(abandoned);
+      await giveUp(store, abandoned.runId, 2);
+      assert.equal(await store.cancel(abandoned.runId), "finished");
+      assert.equal((await store.get(abandoned.runId))!.terminalPostFailures, 2, "the give-up record is kept");
+
+      assert.equal(await store.cancel("no-such-run"), "unknown");
+    });
+
+    test("a cancel after the result's POST failed (latch released) still wins", async () => {
+      const store = await make();
+      const i = input();
+      await store.create(i);
+      assert.equal(await store.markTerminalEmitted(i.runId), true);
+      await store.resetTerminalEmitted(i.runId);
+      assert.equal(await store.cancel(i.runId), "cancelled");
+      assert.equal(await store.markTerminalEmitted(i.runId), false, "no terminal callback after a cancel");
     });
 
     test("redeliver re-opens an abandoned run: pending, counter 0, latch released, swept again", async () => {
@@ -102,7 +140,7 @@ function contract(name: string, make: () => Promise<RunStore>, opts: { skip?: st
 
       const canceled = input();
       await store.create(canceled);
-      await store.markCanceled(canceled.runId);
+      await store.cancel(canceled.runId);
       assert.equal(await store.redeliverAbandoned(canceled.runId), false);
       assert.equal((await store.get(canceled.runId))!.canceled, true, "a user cancel stays canceled");
 
@@ -155,34 +193,50 @@ if (pool) {
     const i = input();
     await store.create(i);
     for (let n = 0; n < 3; n++) await store.incrementTerminalPostFailures(i.runId);
-    await store.markCanceled(i.runId);
+    await store.cancel(i.runId);
     assert.equal((await store.get(i.runId))!.terminalPostFailures, 0);
     await new PgDocState(pool).migrate();
     assert.equal(terminalDeliveryOf((await store.get(i.runId))!), TERMINAL_DELIVERY.PENDING);
   });
 
-  test("postgres: a row given up before the column existed is reported abandoned after the schema applies; a user cancel stays pending", async () => {
-    const store = new PgRunStore(pool);
-    await new PgDocState(pool).migrate();
-    const legacy = input();
-    const userCanceled = input();
-    for (const i of [legacy, userCanceled]) await store.create(i);
-    // As written by the old code: give-up = canceled + counter, no flag.
-    await pool.query(
-      `UPDATE sandbox_ingest_v2.ingest_run SET canceled = true, terminal_post_failures = 121 WHERE run_id = $1`,
-      [legacy.runId],
-    );
-    await store.markCanceled(userCanceled.runId);
-    assert.equal((await store.get(legacy.runId))!.terminalAbandoned, false, "before the schema re-applies");
+  // The give-up backfill runs inside every migrate(), also the ones other test files
+  // (running in parallel on the shared database) trigger: this test owns a database,
+  // or those boots would flip its legacy row before the assertion that it is still unflagged.
+  test("postgres: a row given up before the column existed is reported abandoned by the next boot, schema unchanged; a user cancel stays pending", async () => {
+    const name = `zz_legacy_${randomUUID().replaceAll("-", "").slice(0, 8)}`;
+    const admin = pool as Pool;
+    await admin.query(`CREATE DATABASE ${name}`);
+    const url = new URL(PG_URL as string);
+    url.pathname = `/${name}`;
+    const own = new Pool(pgPoolConfig(url.toString()));
+    try {
+      const store = new PgRunStore(own);
+      await new PgDocState(own).migrate();
+      const legacy = input();
+      const userCanceled = input();
+      for (const i of [legacy, userCanceled]) await store.create(i);
+      // As written by the old code: give-up = canceled + counter, no flag.
+      await own.query(
+        `UPDATE sandbox_ingest_v2.ingest_run SET canceled = true, terminal_post_failures = 121 WHERE run_id = $1`,
+        [legacy.runId],
+      );
+      await store.cancel(userCanceled.runId);
+      assert.equal((await store.get(legacy.runId))!.terminalAbandoned, false, "before the schema re-applies");
 
-    await new PgDocState(pool).migrate();
+      // A worker of an older release gave the run up after this schema was applied (a rolling
+      // deploy): the next boot, with schema.sql unchanged, still marks it abandoned.
+      await new PgDocState(own).migrate();
 
-    assert.equal(terminalDeliveryOf((await store.get(legacy.runId))!), TERMINAL_DELIVERY.ABANDONED);
-    assert.equal(terminalDeliveryOf((await store.get(userCanceled.runId))!), TERMINAL_DELIVERY.PENDING);
-    // Idempotent, and a redelivered row does not match again.
-    assert.equal(await store.redeliverAbandoned(legacy.runId), true);
-    await new PgDocState(pool).migrate();
-    assert.equal(terminalDeliveryOf((await store.get(legacy.runId))!), TERMINAL_DELIVERY.PENDING);
+      assert.equal(terminalDeliveryOf((await store.get(legacy.runId))!), TERMINAL_DELIVERY.ABANDONED);
+      assert.equal(terminalDeliveryOf((await store.get(userCanceled.runId))!), TERMINAL_DELIVERY.PENDING);
+      // Idempotent, and a redelivered row does not match again.
+      assert.equal(await store.redeliverAbandoned(legacy.runId), true);
+      await new PgDocState(own).migrate();
+      assert.equal(terminalDeliveryOf((await store.get(legacy.runId))!), TERMINAL_DELIVERY.PENDING);
+    } finally {
+      await own.end();
+      await admin.query(`DROP DATABASE IF EXISTS ${name}`);
+    }
   });
 }
 
