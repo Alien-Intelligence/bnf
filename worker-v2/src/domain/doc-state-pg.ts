@@ -96,6 +96,20 @@ const SCHEMA_LOCK_KEY = "sandbox_ingest_v2.schema";
  */
 const SCHEMA_APPLIED = "sandbox_ingest_v2.schema_applied";
 
+/**
+ * Backfill for runs given up before `terminal_abandoned` existed: only the
+ * callback give-up raises terminal_post_failures before setting canceled, a user
+ * cancel does not touch the counter. Run on every boot, not with schema.sql: a
+ * worker of an older release can still give a run up after the schema is applied
+ * (a rolling deploy), and schema.sql now applies only when it changed. Row locks
+ * only; a row redelivered (canceled cleared) or newly given up (flag set) never
+ * matches again.
+ */
+const BACKFILL_ABANDONED = `UPDATE sandbox_ingest_v2.ingest_run
+   SET terminal_abandoned = true
+ WHERE canceled AND NOT terminal_emitted AND terminal_post_failures > 0 AND NOT terminal_abandoned
+   AND cancelled_at IS NULL`;
+
 /** Postgres SQLSTATE of a transaction chosen as a deadlock victim. */
 const PG_DEADLOCK_DETECTED = "40P01";
 /** Postgres SQLSTATE of a lock wait cut off by `lock_timeout`. */
@@ -224,6 +238,7 @@ export class PgDocState implements DocStateStore {
     for (let attempt = 0; ; attempt++) {
       try {
         await this.applySchemaOnce(sql, sha256, lockTimeoutMs);
+        await this.pool.query(BACKFILL_ABANDONED);
         return;
       } catch (e) {
         if (!hasCode(e, PG_LOCK_NOT_AVAILABLE) && !hasCode(e, PG_DEADLOCK_DETECTED)) throw e;
