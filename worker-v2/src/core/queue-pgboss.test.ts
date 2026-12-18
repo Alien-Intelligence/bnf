@@ -243,7 +243,7 @@ describe("PgBossQueue on a real pg-boss", { skip: pool ? undefined : "WORKER_TES
     const first = new PgBossQueue(pgPoolConfig(PG_URL));
     await first.start();
     const gate = new RateLimiter({ ratePerMin: 1, burst: 1 });
-    const stage1 = new FlakyStage({ queue: first, blob: new MemoryBlobStore(), log: logger }, name, gate);
+    const stage1 = new FlakyStage({ queue: first, blob: new MemoryBlobStore(), isCancelled: async () => false, log: logger }, name, gate);
     await stage1.start();
     await first.send(name, { ark: "ark:/12148/h" });
     await until("attempt 2 to wait on the gate", async () => {
@@ -279,7 +279,7 @@ describe("PgBossQueue on a real pg-boss", { skip: pool ? undefined : "WORKER_TES
     await second.start();
     const open = new RateLimiter({ ratePerMin: 6_000, burst: 10 });
     try {
-      const stage2 = new FlakyStage({ queue: second, blob: new MemoryBlobStore(), log: logger }, name, open);
+      const stage2 = new FlakyStage({ queue: second, blob: new MemoryBlobStore(), isCancelled: async () => false, log: logger }, name, open);
       await stage2.start();
       await until("the copy to fail terminally", async () => {
         const { rows } = await pool.query<{ state: string }>(

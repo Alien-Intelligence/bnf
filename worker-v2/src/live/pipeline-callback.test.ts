@@ -32,7 +32,7 @@ function buildHarness(specs: FakeDocSpec[]) {
   const blob = new MemoryBlobStore();
   const { logger } = createMemoryLogger();
   const docState = new MemoryDocState();
-  const runStore = new MemoryRunStore();
+  const runStore = new MemoryRunStore(docState);
   const bnf = new FakeBnfClient();
   for (const s of specs) bnf.add(s);
 
@@ -45,6 +45,7 @@ function buildHarness(specs: FakeDocSpec[]) {
   });
   const completion = new CompletionMonitor(docState, runStore, emitter, logger);
 
+  const ocr = new FakeOcrEngine();
   const pipeline = buildPipeline({
     queue,
     blob,
@@ -52,7 +53,7 @@ function buildHarness(specs: FakeDocSpec[]) {
     bnf,
     docState,
     describer: new FakeDescriber(),
-    ocr: new FakeOcrEngine(),
+    ocr,
     embedder: new FakeEmbedder(),
     cluster: new FakeClusterSink(),
     // The backfill is not part of a run; disabled here (its wiring is tested
@@ -67,10 +68,11 @@ function buildHarness(specs: FakeDocSpec[]) {
     config: { altoFetchConcurrency: 4, imageFetchConcurrency: 2, mistralEnabled: true, maxPages: 200 },
   });
 
-  return { queue, docState, runStore, completion, posts, pipeline };
+  return { queue, docState, runStore, completion, posts, pipeline, ocr };
 }
 
-const body = (arks: string[]) => ({
+const body = (arks: string[], paidOcrArks?: string[]) => ({
+  ...(paidOcrArks ? { paidOcrArks } : {}),
   projectId: "p1",
   targetVersionId: "v2",
   appJobId: "job-1",
@@ -92,10 +94,10 @@ test("ingress → full pipeline → exactly one terminal 'done' callback that re
     "ark:/12148/textdoc",
     "ark:/12148/visiondoc",
     "ark:/12148/mistraldoc",
-  ]));
+  ], ["ark:/12148/mistraldoc"]));
   assert.equal(parsed.ok, true);
   if (!parsed.ok) return;
-  await createRunAndSeed({ runStore: h.runStore, docState: h.docState, queue: h.queue }, parsed.value);
+  await createRunAndSeed({ runStore: h.runStore, queue: h.queue }, parsed.value);
 
   await h.queue.idle();
   // The completion check is detached (fire-and-forget); let it settle.
@@ -129,7 +131,7 @@ test("a run with a hard-failing doc → terminal 'done' partial with the failed 
   const parsed = parseIngestRequest(body(["ark:/12148/ok", "ark:/12148/lossy"]));
   assert.equal(parsed.ok, true);
   if (!parsed.ok) return;
-  await createRunAndSeed({ runStore: h.runStore, docState: h.docState, queue: h.queue }, parsed.value);
+  await createRunAndSeed({ runStore: h.runStore, queue: h.queue }, parsed.value);
 
   await h.queue.idle();
   await new Promise((r) => setTimeout(r, 10));
@@ -145,4 +147,50 @@ test("a run with a hard-failing doc → terminal 'done' partial with the failed 
   assert.equal(stats.done, 1);
   assert.equal(stats.failed, 1);
   assert.equal(stats.errors[0]?.ark, "ark:/12148/lossy");
+});
+
+const SANS_TEXTE = { ocrAvailable: false, docType: "texte", pageCount: 3 } as const;
+
+async function runToTerminal(h: ReturnType<typeof buildHarness>, request: unknown): Promise<Record<string, unknown>> {
+  await h.pipeline.start();
+  const parsed = parseIngestRequest(request);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) throw new Error("unreachable");
+  await createRunAndSeed({ runStore: h.runStore, queue: h.queue }, parsed.value);
+  await h.queue.idle();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(h.posts.length, 1, `exactly one terminal callback, got ${h.posts.length}`);
+  return h.posts[0]!;
+}
+
+test("a sans_texte doc the app did not list in paidOcrArks never reaches Mistral; a listed twin does", async () => {
+  const h = buildHarness([
+    { ark: "ark:/12148/unlisted", ...SANS_TEXTE },
+    { ark: "ark:/12148/listed", ...SANS_TEXTE },
+  ]);
+  const event = await runToTerminal(
+    h,
+    body(["ark:/12148/unlisted", "ark:/12148/listed"], ["ark:/12148/listed"]),
+  );
+
+  // The recording Mistral stub saw exactly the confirmed doc, never the other.
+  assert.deepEqual(h.ocr.submitted, ["batch-ark:/12148/listed"]);
+
+  const stats = event.stats as { done: number; skipped: number; documents: { registered: unknown; notIndexed: unknown } };
+  assert.equal(stats.done, 1);
+  assert.equal(stats.skipped, 1);
+  assert.deepEqual(stats.documents, {
+    registered: [{ ark: "ark:/12148/listed", pages: 3 }],
+    notIndexed: [{ ark: "ark:/12148/unlisted", reason: "paid_ocr_not_confirmed" }],
+  });
+});
+
+test("an ingest request with no paidOcrArks at all pays for nothing", async () => {
+  const h = buildHarness([{ ark: "ark:/12148/unlisted", ...SANS_TEXTE }]);
+  const event = await runToTerminal(h, body(["ark:/12148/unlisted"]));
+  assert.deepEqual(h.ocr.submitted, []);
+  const stats = event.stats as { documents: { notIndexed: unknown } };
+  assert.deepEqual(stats.documents.notIndexed, [
+    { ark: "ark:/12148/unlisted", reason: "paid_ocr_not_confirmed" },
+  ]);
 });

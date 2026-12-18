@@ -205,7 +205,8 @@ export class OcrQualityBackfillStage extends PipelineStage<OcrBackfillItem, neve
 
     // 4. The lane that produced an INDEXED doc is deterministic from its info:
     //    a sans_texte doc that has pages was transcribed by paid OCR.
-    const decision = classifyLane(info, { mistralEnabled: true });
+    //    Nothing is paid here (the pages exist): the doc counts as confirmed.
+    const decision = classifyLane(info, { mistralEnabled: true, paidOcrConfirmed: true });
     if (decision.kind === "skip") return this.permanent(claim, OCR_BACKFILL_REASON.UNCLASSIFIABLE, ctx);
 
     try {

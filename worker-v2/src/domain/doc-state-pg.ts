@@ -11,27 +11,34 @@
  *    folio-result deliveries — no read-modify-write race.
  */
 import { readFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import type { Pool } from "pg";
 
 import type { DocMeta } from "./types.js";
 import type { Lane } from "./queues.js";
+import { inTransaction } from "./pg-tx.js";
 import type {
   DocRow,
   DocScope,
+  DocSeed,
   DocStateStore,
   DocStatus,
   DroppedPagesDoc,
+  RunDocuments,
   FailedDoc,
   FolioRecord,
   FolioTally,
 } from "./doc-state.js";
-import { NON_TERMINAL_STATUSES } from "./doc-state.js";
+import { NON_TERMINAL_STATUSES, UNSPECIFIED_REASON } from "./doc-state.js";
 
 const SCHEMA = "sandbox_ingest_v2";
 const JOBS = `${SCHEMA}.document_ingest_job_v2`;
 const FOLIOS = `${SCHEMA}.document_folio_v2`;
+const RUNS = `${SCHEMA}.ingest_run`;
+/** The skip reason of a doc stopped by a user cancel (DocStateStore.cancelDocs). */
+const CANCELLED_REASON = "cancelled";
 const PRE_ROUTED = ["queued", "planned", "fetching"];
 
 /** The columns of a doc row, plus the derived folio tallies (the DocRow shape). */
@@ -49,6 +56,9 @@ interface JobRow {
   requeues: number;
   pages_dropped: number;
   drop_reason: string | null;
+  paid_ocr_confirmed: boolean | null;
+  app_subtype: string | null;
+  app_doc_type: string | null;
   pages_done: string;
   pages_failed: string;
 }
@@ -70,59 +80,112 @@ function toDocRow(r: JobRow): DocRow {
     requeues: Number(r.requeues),
     pagesDropped: Number(r.pages_dropped),
     dropReason: r.drop_reason,
+    paidOcrConfirmed: r.paid_ocr_confirmed,
+    appSubtype: r.app_subtype,
+    appDocType: r.app_doc_type,
   };
+}
+
+/** The advisory-lock key serializing schema.sql across workers (see migrate). */
+const SCHEMA_LOCK_KEY = "sandbox_ingest_v2.schema";
+
+/** Postgres SQLSTATE of a transaction chosen as a deadlock victim. */
+const PG_DEADLOCK_DETECTED = "40P01";
+/** Applying the schema again after losing a deadlock: attempts and first backoff. */
+const MIGRATE_DEADLOCK_ATTEMPTS = 5;
+const MIGRATE_DEADLOCK_BACKOFF_MS = 100;
+
+const isDeadlock = (e: unknown): boolean => (e as { code?: unknown } | null)?.code === PG_DEADLOCK_DETECTED;
+
+/** Anything that runs a query: the pool, or one client of a transaction. */
+export interface Queryable {
+  query(text: string, params?: unknown[]): Promise<unknown>;
+}
+
+/**
+ * Insert doc rows in chunks of 1000: one multi-row INSERT per chunk (F19:
+ * seeding hundreds of docs one at a time can straddle the app's client timeout
+ * on `POST /ingest`). ON CONFLICT DO NOTHING: a re-seed is a no-op. Shared by
+ * `upsertDocs` and the ingress transaction (PgRunStore.open).
+ */
+export async function insertDocRows(db: Queryable, refs: DocSeed[]): Promise<void> {
+  const CHUNK = 1000;
+  for (let i = 0; i < refs.length; i += CHUNK) {
+    const batch = refs.slice(i, i + CHUNK);
+    const values: string[] = [];
+    const params: unknown[] = [];
+    batch.forEach((ref, idx) => {
+      const base = idx * 7;
+      values.push(
+        `($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, 'queued', $${base + 5}, $${base + 6}, $${base + 7})`,
+      );
+      params.push(
+        ref.docJobId,
+        ref.runId ?? null,
+        ref.projectId,
+        ref.ark,
+        ref.paidOcrConfirmed ?? null,
+        ref.subtype ?? null,
+        ref.docType ?? null,
+      );
+    });
+    await db.query(
+      `INSERT INTO ${JOBS} (doc_job_id, run_id, project_id, ark, status, paid_ocr_confirmed, app_subtype, app_doc_type)
+       VALUES ${values.join(", ")}
+       ON CONFLICT (doc_job_id) DO NOTHING`,
+      params,
+    );
+  }
 }
 
 export class PgDocState implements DocStateStore {
   constructor(private readonly pool: Pool) {}
 
-  /** Apply schema.sql (idempotent). Call once at startup. */
+  /**
+   * Apply schema.sql (idempotent). Call once at startup. Serialized across
+   * workers: two pods booting together (a rolling deploy) each ran the whole
+   * script, whose ALTERs take table locks in an order the other session's
+   * statements cross, and Postgres killed one with a deadlock. The transaction
+   * lock (pgbouncer-safe: it is released at COMMIT, not held by a session)
+   * makes the second boot wait for the first, then re-apply over its result.
+   *
+   * The ALTERs also queue behind a running ingest transaction, which takes the
+   * same tables in the other order; Postgres then picks one of the two as the
+   * deadlock victim. When that is the schema, it is nothing but a lost race,
+   * and applying it again (whole transaction, bounded, backed off) is correct:
+   * the script is idempotent. Any other error, or the last attempt, throws.
+   */
   async migrate(): Promise<void> {
     const here = dirname(fileURLToPath(import.meta.url));
     const sql = await readFile(join(here, "schema.sql"), "utf8");
-    await this.pool.query(sql);
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await this.applySchemaOnce(sql);
+        return;
+      } catch (e) {
+        if (!isDeadlock(e) || attempt === MIGRATE_DEADLOCK_ATTEMPTS) throw e;
+        await delay(MIGRATE_DEADLOCK_BACKOFF_MS * 2 ** (attempt - 1) * (1 + Math.random()));
+      }
+    }
   }
 
-  async upsertDoc(d: {
-    docJobId: string;
-    projectId: string;
-    ark: string;
-    runId?: string | null;
-  }): Promise<void> {
-    await this.pool.query(
-      `INSERT INTO ${JOBS} (doc_job_id, run_id, project_id, ark, status)
-       VALUES ($1, $2, $3, $4, 'queued')
-       ON CONFLICT (doc_job_id) DO NOTHING`,
-      [d.docJobId, d.runId ?? null, d.projectId, d.ark],
-    );
+  private async applySchemaOnce(sql: string): Promise<void> {
+    await inTransaction(this.pool, async (client) => {
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [SCHEMA_LOCK_KEY]);
+      await client.query(sql);
+    });
+  }
+
+  async upsertDoc(d: DocSeed): Promise<void> {
+    await insertDocRows(this.pool, [d]);
   }
 
   /**
-   * Batch-seed doc rows in chunks of 1000 — one multi-row INSERT per chunk
-   * instead of N sequential awaits (F19: seeding hundreds of docs one at a
-   * time can straddle the app's client timeout on `POST /ingest`). Same
-   * ON CONFLICT DO NOTHING idempotency as upsertDoc.
+   * Batch-seed doc rows (insertDocRows): one multi-row insert per 1000 instead of
+   * N sequential awaits (F19). Same ON CONFLICT DO NOTHING idempotency as upsertDoc.
    */
-  async upsertDocs(
-    refs: { docJobId: string; projectId: string; ark: string; runId?: string | null }[],
-  ): Promise<void> {
-    const CHUNK = 1000;
-    for (let i = 0; i < refs.length; i += CHUNK) {
-      const batch = refs.slice(i, i + CHUNK);
-      const values: string[] = [];
-      const params: unknown[] = [];
-      batch.forEach((ref, idx) => {
-        const base = idx * 4;
-        values.push(`($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, 'queued')`);
-        params.push(ref.docJobId, ref.runId ?? null, ref.projectId, ref.ark);
-      });
-      await this.pool.query(
-        `INSERT INTO ${JOBS} (doc_job_id, run_id, project_id, ark, status)
-         VALUES ${values.join(", ")}
-         ON CONFLICT (doc_job_id) DO NOTHING`,
-        params,
-      );
-    }
+  async upsertDocs(refs: DocSeed[]): Promise<void> {
+    await insertDocRows(this.pool, refs);
   }
 
   async recordPlan(
@@ -132,7 +195,7 @@ export class PgDocState implements DocStateStore {
     await this.pool.query(
       `UPDATE ${JOBS}
          SET lane = $2, pages_expected = $3, meta = $4, status = 'planned', updated_at = now()
-       WHERE doc_job_id = $1`,
+       WHERE doc_job_id = $1 AND skip_reason IS DISTINCT FROM '${CANCELLED_REASON}'`,
       [docJobId, plan.lane, plan.pagesExpected, JSON.stringify(plan.meta)],
     );
   }
@@ -175,11 +238,31 @@ export class PgDocState implements DocStateStore {
       `UPDATE ${JOBS}
          SET status = $2,
              error = COALESCE($3, error),
-             skip_reason = COALESCE($4, skip_reason),
+             skip_reason = CASE WHEN $2 = 'done' THEN NULL ELSE COALESCE($4, skip_reason) END,
              updated_at = now()
-       WHERE doc_job_id = $1`,
+       WHERE doc_job_id = $1
+         AND (skip_reason IS DISTINCT FROM '${CANCELLED_REASON}' OR $2 = 'done')`,
       [docJobId, status, extra?.error ?? null, extra?.skipReason ?? null],
     );
+  }
+
+  async cancelDocs(runId: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE ${JOBS}
+         SET status = 'skipped', skip_reason = '${CANCELLED_REASON}', updated_at = now()
+       WHERE run_id = $1 AND status = ANY($2)`,
+      [runId, NON_TERMINAL_STATUSES as DocStatus[]],
+    );
+  }
+
+  async isCancelled(docJobId: string): Promise<boolean> {
+    const { rows } = await this.pool.query(
+      `SELECT 1
+         FROM ${JOBS} j JOIN ${RUNS} r ON r.run_id = j.run_id
+        WHERE j.doc_job_id = $1 AND r.cancelled_at IS NOT NULL`,
+      [docJobId],
+    );
+    return rows.length > 0;
   }
 
   async claimRoute(
@@ -339,6 +422,32 @@ export class PgDocState implements DocStateStore {
       pagesExpected: r.pages_expected,
       dropReason: r.drop_reason,
     }));
+  }
+
+  async listRunDocuments(runId: string): Promise<RunDocuments> {
+    const { rows } = await this.pool.query<{
+      ark: string;
+      status: DocStatus;
+      skip_reason: string | null;
+      pages: string;
+    }>(
+      `SELECT j.ark, j.status, j.skip_reason,
+              count(f.*) FILTER (WHERE f.ok) AS pages
+       FROM ${JOBS} j
+       LEFT JOIN ${FOLIOS} f ON f.doc_job_id = j.doc_job_id
+       WHERE j.run_id = $1 AND j.status IN ('done', 'skipped', 'excluded')
+       GROUP BY j.doc_job_id
+       ORDER BY j.ark ASC`,
+      [runId],
+    );
+    return {
+      registered: rows
+        .filter((r) => r.status === "done")
+        .map((r) => ({ ark: r.ark, pages: Number(r.pages) })),
+      notIndexed: rows
+        .filter((r) => r.status !== "done")
+        .map((r) => ({ ark: r.ark, reason: r.skip_reason ?? UNSPECIFIED_REASON })),
+    };
   }
 
   async donePageCount(runId: string): Promise<number> {

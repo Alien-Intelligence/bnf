@@ -82,7 +82,7 @@ async function setup(args: {
   await q.work<ManifestReq>(Q.manifest, async (m) => { manifested.push(m.payload); }, { concurrency: 1 });
 
   const stage = new MetadataStage(
-    { queue: q, blob, log: logger },
+    { queue: q, blob, isCancelled: async () => false, log: logger },
     bnf,
     ds,
     args.rate,
@@ -171,6 +171,7 @@ test("mistral lane hands off one ManifestReq when paid OCR is enabled", async ()
   const h = await setup({
     spec: { ark: "ark:/12148/mistraldoc", ocrAvailable: false, docType: "texte", pageCount: 4 },
     opts: { mistralEnabled: true },
+    ref: { projectId: "proj-1", docJobId: "doc-1", ark: "ark:/12148/mistraldoc", paidOcrConfirmed: true },
   });
 
   await h.deliver();
@@ -223,7 +224,7 @@ test("a permanent manifest+OAI failure skips the doc and routes nothing", async 
   await q.work<ManifestReq>(Q.manifest, async (m) => { manifested.push(m.payload); }, { concurrency: 1 });
 
   const stage = new MetadataStage(
-    { queue: q, blob, log: logger, onOutcome: (e) => events.push({ kind: e.kind }) },
+    { queue: q, blob, isCancelled: async () => false, log: logger, onOutcome: (e) => events.push({ kind: e.kind }) },
     bnf,
     ds,
     undefined,
@@ -369,7 +370,7 @@ test("manifest cache MISS costs exactly one gate acquire + one getManifest, and 
   await q.work<FetchItem>(Q.fetchImage, async (m) => { fetched.push(m.payload); }, { concurrency: 1 });
 
   const metadataStage = new MetadataStage(
-    { queue: q, blob, log: logger },
+    { queue: q, blob, isCancelled: async () => false, log: logger },
     bnf,
     ds,
     rate,
@@ -378,7 +379,7 @@ test("manifest cache MISS costs exactly one gate acquire + one getManifest, and 
   // The SAME rate instance as MetadataStage — the invariant build.ts enforces
   // (one 40/min RateLimiter, wired into both stages).
   const manifestStage = new ManifestStage(
-    { queue: q, blob, log: logger },
+    { queue: q, blob, isCancelled: async () => false, log: logger },
     bnf,
     ds,
     rate,

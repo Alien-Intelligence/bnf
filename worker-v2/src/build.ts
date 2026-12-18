@@ -81,7 +81,7 @@ export interface PipelineDeps {
 
 export function buildPipeline(deps: PipelineDeps): Pipeline {
   const { queue, blob, log, onOutcome } = deps;
-  const base: StageDeps = { queue, blob, log, ...(onOutcome ? { onOutcome } : {}) };
+  const base: StageDeps = { queue, blob, log, isCancelled: (id) => deps.docState.isCancelled(id), ...(onOutcome ? { onOutcome } : {}) };
   const cfg = deps.config;
   const rates = deps.rates ?? {};
 

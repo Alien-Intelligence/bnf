@@ -75,7 +75,7 @@ async function setup(args: {
   }
 
   const mon = new MonitorStage(
-    { queue: q, blob: new MemoryBlobStore(), log: logger },
+    { queue: q, blob: new MemoryBlobStore(), isCancelled: async () => false, log: logger },
     ds,
     args.opts ?? {},
   );

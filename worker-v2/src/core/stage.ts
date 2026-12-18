@@ -77,6 +77,11 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal, log: Logger): Pr
 export const DEFAULT_EXPIRE_IN_SECONDS = 600;
 
 export interface StageDeps {
+  /**
+   * Whether the run a doc belongs to was cancelled (DocStateStore.isCancelled).
+   * Required: a stage built without it would keep paying for a cancelled run.
+   */
+  isCancelled: (docJobId: string) => Promise<boolean>;
   queue: QueueClient;
   blob: BlobStore;
   log: Logger;
@@ -151,8 +156,10 @@ export abstract class PipelineStage<In, Out> {
   protected readonly blob: BlobStore;
   protected log: Logger;
   private readonly onOutcome?: StageDeps["onOutcome"];
+  private readonly runCancelled: StageDeps["isCancelled"];
 
   constructor(deps: StageDeps) {
+    this.runCancelled = deps.isCancelled;
     this.queue = deps.queue;
     this.blob = deps.blob;
     this.log = deps.log; // re-bound with the stage name in start()
@@ -255,7 +262,9 @@ export abstract class PipelineStage<In, Out> {
   }
 
   private async deliver(msg: QueueMessage<In>, signal: AbortSignal): Promise<void> {
+    const docJobId = docJobIdOf(msg.payload);
     const ctx: StageContext = {
+      isCancelled: async () => docJobId !== null && (await this.runCancelled(docJobId)),
       blob: this.blob,
       log: this.log.child({ msg: msg.id, attempt: msg.attempts }),
       messageId: msg.id,
@@ -276,6 +285,12 @@ export abstract class PipelineStage<In, Out> {
     };
 
     try {
+      // A cancelled run's stale message costs nothing: no S3 read, no rate token.
+      if (await ctx.isCancelled()) {
+        await this.dispatch(CANCELLED, msg.payload, false);
+        return;
+      }
+
       // Resume / idempotency: a cached outcome means this stage already ran.
       const key = this.artifactKey(msg.payload);
       if (key) {
@@ -287,7 +302,14 @@ export abstract class PipelineStage<In, Out> {
         }
       }
 
-      if (this.rate) await acquireWithin(this.rate, this.rateWaitMs, signal);
+      if (this.rate) {
+        await acquireWithin(this.rate, this.rateWaitMs, signal);
+        // The wait can last up to half the ceiling: the run may be cancelled meanwhile.
+        if (await ctx.isCancelled()) {
+          await this.dispatch(CANCELLED, msg.payload, false);
+          return;
+        }
+      }
 
       let outcome: StageOutcome<Out>;
       try {
@@ -348,6 +370,17 @@ export abstract class PipelineStage<In, Out> {
         throw new Error(`stage ${this.name} failed: ${outcome.reason}`); // → redeliver/retry
     }
   }
+}
+
+/** The outcome of a message of a cancelled run: complete it, emit nothing. */
+const CANCELLED: StageOutcome<never> = { kind: "skip", reason: "cancelled" };
+
+function docJobIdOf(payload: unknown): string | null {
+  if (payload !== null && typeof payload === "object" && "docJobId" in payload) {
+    const v = (payload as { docJobId: unknown }).docJobId;
+    return typeof v === "string" ? v : null;
+  }
+  return null;
 }
 
 function errMsg(e: unknown): string {

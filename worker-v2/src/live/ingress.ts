@@ -15,14 +15,12 @@
 import { randomUUID } from "node:crypto";
 
 import type { QueueClient } from "../core/types.js";
-import type { DocStateStore } from "../domain/doc-state.js";
 import type { RunStore } from "../domain/run.js";
 import { Q } from "../domain/queues.js";
 import type { DocRef } from "../domain/types.js";
 
 export interface IngressDeps {
   runStore: RunStore;
-  docState: DocStateStore;
   queue: QueueClient;
 }
 
@@ -44,6 +42,17 @@ export interface ParsedIngestRequest {
   targetVersionId: string;
   appJobId: string;
   docs: IngestDoc[];
+  /**
+   * The ARKs the app confirmed the paid-OCR spend for (a subset of `docs`).
+   * Only these may reach Mistral. The empty list is a real answer: nothing is
+   * confirmed.
+   */
+  paidOcrArks: string[];
+  /**
+   * The request carried no `paidOcrArks` at all (an app older than the field):
+   * treated as an empty list — nothing is paid for — and reported by the caller.
+   */
+  paidOcrListAbsent: boolean;
   callbackUrl: string;
   callbackSecret: string;
 }
@@ -66,6 +75,28 @@ function nullableString(v: unknown): { ok: true; value: string | null } | { ok: 
   if (v === undefined || v === null) return { ok: true, value: null };
   const s = asString(v);
   return s === null ? { ok: false } : { ok: true, value: s };
+}
+
+/**
+ * `paidOcrArks`: absent → no confirmation at all; otherwise an array of
+ * non-blank strings, each of which is one of the request's own `added` ARKs (a
+ * confirmation for a doc that is not being ingested is a contract break, not
+ * something to ignore).
+ */
+function parsePaidOcrArks(
+  raw: unknown,
+  added: ReadonlySet<string>,
+): { ok: true; arks: string[] } | { ok: false; error: string } {
+  if (raw === undefined) return { ok: true, arks: [] };
+  if (!Array.isArray(raw)) return { ok: false, error: "paidOcrArks must be an array of ARKs" };
+  const arks: string[] = [];
+  for (const [i, v] of raw.entries()) {
+    const ark = asString(v);
+    if (!ark) return { ok: false, error: `paidOcrArks[${i}] must be a non-blank string` };
+    if (!added.has(ark)) return { ok: false, error: `paidOcrArks[${i}] is not in added` };
+    arks.push(ark);
+  }
+  return { ok: true, arks };
 }
 
 /**
@@ -106,9 +137,21 @@ export function parseIngestRequest(
     docs.push({ ark, subtype: subtype.value, docType });
   }
 
+  const paid = parsePaidOcrArks(b.paidOcrArks, new Set(docs.map((d) => d.ark)));
+  if (!paid.ok) return paid;
+
   return {
     ok: true,
-    value: { projectId, targetVersionId, appJobId, docs, callbackUrl, callbackSecret },
+    value: {
+      projectId,
+      targetVersionId,
+      appJobId,
+      docs,
+      paidOcrArks: paid.arks,
+      paidOcrListAbsent: b.paidOcrArks === undefined,
+      callbackUrl,
+      callbackSecret,
+    },
   };
 }
 
@@ -135,12 +178,8 @@ export async function createRunAndSeed(
   deps: IngressDeps,
   req: ParsedIngestRequest,
 ): Promise<IngressResult> {
-  const existing = await deps.runStore.getByAppJobId(req.appJobId);
-  if (existing) {
-    return { runId: existing.runId, totalDocs: existing.totalDocs };
-  }
-
   const runId = randomUUID();
+  const confirmed = new Set(req.paidOcrArks);
   const refs: DocRef[] = req.docs.map(({ ark, subtype, docType }) => ({
     projectId: req.projectId,
     docJobId: randomUUID(),
@@ -148,24 +187,27 @@ export async function createRunAndSeed(
     runId,
     subtype,
     docType,
+    paidOcrConfirmed: confirmed.has(ark),
   }));
 
-  await deps.runStore.create({
-    runId,
-    appJobId: req.appJobId,
-    projectId: req.projectId,
-    callbackUrl: req.callbackUrl,
-    callbackSecret: req.callbackSecret,
-    targetVersionId: req.targetVersionId,
-    totalDocs: refs.length,
-  });
+  // ONE atomic write (RunStore.open): the run row and its doc rows, serialized
+  // per app job. An existing run for the job is returned as is: nothing is
+  // seeded or queued twice. A crash after this commit and before the send is
+  // healed by the reconciliation sweep (it re-drives queued docs with no job).
+  const { run, created } = await deps.runStore.open(
+    {
+      runId,
+      appJobId: req.appJobId,
+      projectId: req.projectId,
+      callbackUrl: req.callbackUrl,
+      callbackSecret: req.callbackSecret,
+      targetVersionId: req.targetVersionId,
+      totalDocs: refs.length,
+    },
+    refs,
+  );
+  if (!created) return { runId: run.runId, totalDocs: run.totalDocs };
 
-  // Batch-seed (F19): one multi-row insert (chunked at 1000 in the pg impl)
-  // instead of N sequential awaits — for a large delta (465 docs in the
-  // incident that motivated this slice) the sequential form could approach
-  // the app's client timeout on its own.
-  await deps.docState.upsertDocs(refs);
   if (refs.length > 0) await deps.queue.sendMany(Q.metadata, refs);
-
   return { runId, totalDocs: refs.length };
 }

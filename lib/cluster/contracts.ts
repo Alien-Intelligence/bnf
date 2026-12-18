@@ -27,6 +27,13 @@ export interface ClusterIngestRequest {
    */
   appJobId: string
   added: ClusterDoc[]
+  /**
+   * The ARKs (a subset of `added`) the librarian confirmed the paid-OCR spend
+   * for. ALWAYS sent, empty when nothing is confirmed: the worker pays Mistral
+   * for a document only when its ARK is listed here, whatever the document turns
+   * out to be (an unresolved document the worker finds text-less is not listed).
+   */
+  paidOcrArks: string[]
   removed: string[]
   callbackUrl: string
   callbackSecret: string

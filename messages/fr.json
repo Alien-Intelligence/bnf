@@ -628,7 +628,10 @@
           "ocrFailed": "La transcription n'a pas abouti",
           "partialPages": "Trop de pages en échec pour un résultat fiable",
           "rateLimited": "Quota BnF atteint : document abandonné",
-          "indexFailed": "L'indexation a échoué après plusieurs tentatives"
+          "indexFailed": "L'indexation a échoué après plusieurs tentatives",
+          "paidOcrNotConfirmed": "L'OCR payant n'a pas été confirmé pour ce document : il n'a pas été indexé",
+          "cancelled": "L'ingestion a été annulée avant l'indexation de ce document",
+          "quota": "Quota atteint avant l'indexation de ce document"
         }
       }
     },

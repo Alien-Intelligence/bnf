@@ -27,13 +27,22 @@ import {
   isLatinScriptLang,
 } from "@/models/documents/schema"
 import { IngestQueries } from "./queries"
-import { CLUSTER_POLL, CLUSTER_TERMINAL_STAGE, estimatePaidOcrCostUsd, INGEST_STATUS, isIngestStatus } from "./schema"
+import {
+  CLUSTER_POLL,
+  CLUSTER_TERMINAL_STAGE,
+  estimatePaidOcrCostUsd,
+  INGEST_PERMANENT_SKIP_REASONS,
+  INGEST_STATUS,
+  isIngestStatus,
+} from "./schema"
 import type { PaidOcrEstimate } from "./schema"
-import type {
-  IngestDeltaPreview,
-  IngestResults,
-  IngestSubmitInput,
-  IngestSubmitOutcome,
+import {
+  terminalDocumentsSchema,
+  type IngestDeltaPreview,
+  type IngestResults,
+  type IngestSubmitInput,
+  type IngestSubmitOutcome,
+  type TerminalDocuments,
 } from "./types"
 import {
   type ClusterProgressEvent,
@@ -150,6 +159,51 @@ export function splitSucceededArks(
   const failedSet = new Set(failed)
   const succeeded = addedArks.filter((a) => !failedSet.has(a))
   return { succeeded, failed }
+}
+
+/**
+ * What a terminal event's `stats.documents` says about the added ARKs (WP08.3):
+ * which are now in the index and which are not, with the reason.
+ *
+ *   • indexed  — `registered`, plus skipped documents whose reason is permanent
+ *     (the document itself can never be indexed: it leaves the delta, as a skip
+ *     always did);
+ *   • left out — every other `notIndexed` entry: the reason is about this run
+ *     (paid OCR not confirmed, a cancel, a quota…), so the document stays in the
+ *     delta with the reason recorded.
+ *
+ * An added ARK the event does not mention is neither: it is left untouched. Pure
+ * (no Prisma), like {@link splitSucceededArks}.
+ */
+export function resolveDocumentOutcomes(
+  addedArks: readonly string[],
+  documents: TerminalDocuments,
+): { indexed: string[]; leftOut: Map<string, string> } {
+  const added = new Set(addedArks)
+  const indexed = new Set<string>()
+  const leftOut = new Map<string, string>()
+  for (const d of documents.registered) if (added.has(d.ark)) indexed.add(d.ark)
+  for (const d of documents.notIndexed) {
+    if (!added.has(d.ark)) continue
+    if (INGEST_PERMANENT_SKIP_REASONS.has(d.reason)) indexed.add(d.ark)
+    else leftOut.set(d.ark, d.reason)
+  }
+  return { indexed: [...indexed], leftOut }
+}
+
+/**
+ * The event's `documents`, or null when the worker did not send them (a worker
+ * older than the field). Malformed lists never get here: the route's schema
+ * (clusterProgressEventSchema) refuses the event first, and this parse throws if
+ * a caller skipped that.
+ */
+function terminalDocumentsOf(stats: Record<string, unknown>): TerminalDocuments | null {
+  return stats.documents === undefined ? null : terminalDocumentsSchema.parse(stats.documents)
+}
+
+/** The job's stats as stored: the per-document lists are not kept on the row. */
+function storedStats(stats: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(stats).filter(([key]) => key !== "documents"))
 }
 
 /**
@@ -320,6 +374,7 @@ export class IngestService {
         targetVersionId: targetVersion.id,
         appJobId: job.id,
         added: addedDocs,
+        paidOcrArks: paidOcrToInclude,
         removed: removedArks,
         callbackUrl,
         callbackSecret,
@@ -546,7 +601,7 @@ export class IngestService {
         error: event.error,
         finishedAt: new Date(),
         ...(event.partialStats
-          ? { stats: toInputJson(event.partialStats) }
+          ? { stats: toInputJson(storedStats(event.partialStats)) }
           : {}),
       })
     } else {
@@ -595,12 +650,18 @@ export class IngestService {
     const warningsByArk = new Map(
       [...errorEntries.entries()].map(([ark, v]) => [ark, v.reason] as const),
     )
+    // WP08.3: with the worker's per-document answer, only the documents it says
+    // are in the index (or can never be) leave the delta; the others keep their
+    // reason. A worker that sends no answer (older than the field) indexes every
+    // added ARK, as before.
+    const documents = terminalDocumentsOf(results.stats as Record<string, unknown>)
+    const outcomes = documents ? resolveDocumentOutcomes(job.addedArks, documents) : null
     const ops: Prisma.PrismaPromise<unknown>[] = [
       IngestQueries.updateOp(job.id, {
         status: INGEST_STATUS.DONE,
         finishedAt: now,
         chunksWritten: results.chunksWritten,
-        stats: toInputJson(results.stats),
+        stats: toInputJson(storedStats(results.stats as Record<string, unknown>)),
         ...(paidOcrCharge !== null ? { paidOcrActualUsd: paidOcrCharge } : {}),
       }),
       CorpusQueries.versionStatusOp(job.targetVersionId, CORPUS_VERSION_STATUS.INGESTED),
@@ -614,7 +675,7 @@ export class IngestService {
       // ARK is out. Keeps the delta truthful independent of the version pointer.
       DocumentQueries.updateManyOp(
         job.projectId,
-        { in: job.addedArks },
+        { in: outcomes ? outcomes.indexed : job.addedArks },
         { indexedAt: now, indexError: null },
       ),
       DocumentQueries.updateManyOp(job.projectId, { in: job.removedArks }, { indexedAt: null }),
@@ -624,6 +685,10 @@ export class IngestService {
     // carries the warning text.
     if (warningsByArk.size > 0) {
       ops.push(DocumentQueries.setIndexErrorsOp(job.projectId, warningsByArk))
+    }
+    // A document the run left out of the index: no indexedAt, the reason on it.
+    if (outcomes && outcomes.leftOut.size > 0) {
+      ops.push(DocumentQueries.setIndexErrorsOp(job.projectId, outcomes.leftOut))
     }
     // OCR quality (feedback 2026-09-29 #7): the run's documents may have been
     // re-OCR'd, so their stored quality is due again — persisted in the same
@@ -669,7 +734,15 @@ export class IngestService {
     // F13: only NON-warning entries are real failures — a warning doc (lost
     // OCR pages) still indexed successfully, so it belongs in succeededAdded,
     // not in the excluded/failed set. See splitSucceededArks.
-    const { succeeded: succeededAdded } = splitSucceededArks(job.addedArks, entriesByArk)
+    const { succeeded: succeededByErrors } = splitSucceededArks(job.addedArks, entriesByArk)
+    // WP08.3: narrowed by the worker's per-document answer when it sent one (see
+    // commit()); without it, every ARK that did not fail is indexed, as before.
+    const documents = terminalDocumentsOf(stats)
+    const outcomes = documents ? resolveDocumentOutcomes(job.addedArks, documents) : null
+    const indexedSet = outcomes ? new Set(outcomes.indexed) : null
+    const succeededAdded = indexedSet
+      ? succeededByErrors.filter((ark) => indexedSet.has(ark))
+      : succeededByErrors
     const now = new Date()
 
     // Charge the confirmed paid-OCR estimate even on a partial run: the worker
@@ -683,7 +756,7 @@ export class IngestService {
         status: INGEST_STATUS.PARTIAL,
         finishedAt: now,
         chunksWritten: results.chunksWritten,
-        stats: toInputJson(results.stats),
+        stats: toInputJson(storedStats(stats)),
         error: `${failed}/${total} document(s) en échec — réessayez les documents échoués`,
         ...(paidOcrCharge !== null ? { paidOcrActualUsd: paidOcrCharge } : {}),
       }),
@@ -726,6 +799,12 @@ export class IngestService {
     const warningReasons = reasonsOf(true)
     if (warningReasons.size > 0) {
       ops.push(DocumentQueries.setIndexErrorsOp(job.projectId, warningReasons))
+    }
+    // A document the run left out of the index (not a failure, not a warning):
+    // no indexedAt, the reason on it. A real failure's own reason wins.
+    if (outcomes && outcomes.leftOut.size > 0) {
+      const leftOut = new Map([...outcomes.leftOut].filter(([ark]) => !failureReasons.has(ark)))
+      if (leftOut.size > 0) ops.push(DocumentQueries.setIndexErrorsOp(job.projectId, leftOut))
     }
     if (job.removedArks.length > 0) {
       ops.push(
@@ -811,6 +890,11 @@ export class IngestService {
 
     const addedDocs = await IngestService._loadClusterDocs(job.projectId, failedArks)
 
+    // A retry re-runs documents the librarian already confirmed the spend for in
+    // the source job; it never widens that confirmation to anything else.
+    const confirmedBefore = new Set(job.paidOcrArks)
+    const retryPaidOcrArks = failedArks.filter((ark) => confirmedBefore.has(ark))
+
     const callbackSecret = crypto.randomBytes(32).toString("hex")
 
     const retryJob = await IngestQueries.create({
@@ -822,6 +906,7 @@ export class IngestService {
       removedCount: 0,
       addedArks: failedArks,
       removedArks: [],
+      paidOcrArks: retryPaidOcrArks,
       callbackSecret,
     })
 
@@ -837,6 +922,7 @@ export class IngestService {
         targetVersionId: job.targetVersionId,
         appJobId: retryJob.id,
         added: addedDocs,
+        paidOcrArks: retryPaidOcrArks,
         removed: [],
         callbackUrl,
         callbackSecret,

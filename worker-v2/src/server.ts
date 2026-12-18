@@ -235,8 +235,15 @@ async function handleIngest(
     return;
   }
 
+  if (parsed.value.paidOcrListAbsent) {
+    // An app older than the field: nothing is confirmed, so no doc is paid for.
+    deps.log.warn("ingest_without_paid_ocr_list", {
+      appJobId: parsed.value.appJobId,
+      projectId: parsed.value.projectId,
+    });
+  }
   const { runId, totalDocs } = await createRunAndSeed(
-    { runStore: deps.runStore, docState: deps.docState, queue: deps.queue },
+    { runStore: deps.runStore, queue: deps.queue },
     parsed.value,
   );
   deps.log.info("ingest_accepted", {
@@ -244,6 +251,7 @@ async function handleIngest(
     appJobId: parsed.value.appJobId,
     projectId: parsed.value.projectId,
     totalDocs,
+    paidOcrConfirmed: parsed.value.paidOcrArks.length,
   });
 
   // A zero-doc (removal-only) run is already complete — fire the completion check
@@ -349,23 +357,39 @@ async function handleProgress(
   sendJson(res, 200, { ...report, terminalDelivery: terminalDeliveryOf(run) });
 }
 
+/**
+ * A user cancel. `:id` is the run id, else the app job id. The order is the
+ * contract: the run is cancelled first (that commit is what the stage gate
+ * reads, so no delivery that has not passed its last check starts a paid call
+ * afterwards), then its docs are skipped, then the answer. A failure of the
+ * second step answers 500: the run is already stopped and the retry finishes it.
+ * Calls already sent to a provider finish and are paid; the answer says nothing
+ * about the run being quiet.
+ */
 async function handleCancel(
   deps: ServerDeps,
-  runId: string,
+  id: string,
   res: import("node:http").ServerResponse,
 ): Promise<void> {
-  const run = await deps.runStore.get(runId);
+  const run = (await deps.runStore.get(id)) ?? (await deps.runStore.getByAppJobId(id));
   if (!run) {
-    // The app treats 404 as "already gone" — acceptable.
-    sendJson(res, 404, { error: "run not found" });
+    sendJson(res, 404, { state: "unknown", error: "run not found" });
     return;
   }
-  // Best-effort: suppress the terminal callback. In-flight stage work is not
-  // interrupted (the pipeline has no cancel path); the app has already marked its
-  // own job canceled, so a late terminal event would only be ignored anyway.
-  await deps.runStore.markCanceled(runId);
-  deps.log.info("ingest_canceled", { runId });
-  sendJson(res, 200, { canceled: true });
+  const outcome = await deps.runStore.cancel(run.runId);
+  if (outcome === "unknown") {
+    sendJson(res, 404, { state: "unknown", error: "run not found" });
+    return;
+  }
+  if (outcome === "finished") {
+    const delivery = terminalDeliveryOf((await deps.runStore.get(run.runId)) ?? run);
+    deps.log.info("ingest_cancel_too_late", { runId: run.runId, terminalDelivery: delivery });
+    sendJson(res, 200, { runId: run.runId, state: "finished", terminalDelivery: delivery });
+    return;
+  }
+  await deps.docState.cancelDocs(run.runId);
+  deps.log.info("ingest_canceled", { runId: run.runId });
+  sendJson(res, 200, { runId: run.runId, state: "cancelled" });
 }
 
 /**

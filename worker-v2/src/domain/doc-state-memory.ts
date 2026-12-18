@@ -7,14 +7,19 @@ import type { Lane } from "./queues.js";
 import type {
   DocRow,
   DocScope,
+  DocSeed,
   DocStateStore,
   DocStatus,
   DroppedPagesDoc,
+  RunDocuments,
   FailedDoc,
   FolioRecord,
   FolioTally,
 } from "./doc-state.js";
-import { NON_TERMINAL_STATUSES } from "./doc-state.js";
+import { NON_TERMINAL_STATUSES, UNSPECIFIED_REASON } from "./doc-state.js";
+
+/** The skip reason of a doc stopped by a user cancel (DocStateStore.cancelDocs). */
+const CANCELLED_REASON = "cancelled";
 
 interface Entry extends DocRow {
   folios: Map<number, boolean>; // ordre → ok
@@ -22,13 +27,10 @@ interface Entry extends DocRow {
 
 export class MemoryDocState implements DocStateStore {
   private readonly docs = new Map<string, Entry>();
+  /** Runs a user cancel reached (the pg twin reads ingest_run.cancelled_at). */
+  private readonly cancelledRuns = new Set<string>();
 
-  async upsertDoc(d: {
-    docJobId: string;
-    projectId: string;
-    ark: string;
-    runId?: string | null;
-  }): Promise<void> {
+  async upsertDoc(d: DocSeed): Promise<void> {
     if (this.docs.has(d.docJobId)) return;
     this.docs.set(d.docJobId, {
       docJobId: d.docJobId,
@@ -46,13 +48,14 @@ export class MemoryDocState implements DocStateStore {
       requeues: 0,
       pagesDropped: 0,
       dropReason: null,
+      paidOcrConfirmed: d.paidOcrConfirmed ?? null,
+      appSubtype: d.subtype ?? null,
+      appDocType: d.docType ?? null,
       folios: new Map(),
     });
   }
 
-  async upsertDocs(
-    refs: { docJobId: string; projectId: string; ark: string; runId?: string | null }[],
-  ): Promise<void> {
+  async upsertDocs(refs: DocSeed[]): Promise<void> {
     // Trivial loop — the memory store has no round-trip cost to amortize; the
     // batching only matters for the pg implementation.
     for (const ref of refs) await this.upsertDoc(ref);
@@ -69,6 +72,7 @@ export class MemoryDocState implements DocStateStore {
     plan: { lane: Lane; pagesExpected: number; meta: DocMeta },
   ): Promise<void> {
     const e = this.require(docJobId);
+    if (e.skipReason === CANCELLED_REASON) return;
     e.lane = plan.lane;
     e.pagesExpected = plan.pagesExpected;
     e.meta = plan.meta;
@@ -96,9 +100,26 @@ export class MemoryDocState implements DocStateStore {
     extra?: { error?: string; skipReason?: string },
   ): Promise<void> {
     const e = this.require(docJobId);
+    if (e.skipReason === CANCELLED_REASON && status !== "done") return;
     e.status = status;
     if (extra?.error !== undefined) e.error = extra.error;
-    if (extra?.skipReason !== undefined) e.skipReason = extra.skipReason;
+    if (status === "done") e.skipReason = null;
+    else if (extra?.skipReason !== undefined) e.skipReason = extra.skipReason;
+  }
+
+  async cancelDocs(runId: string): Promise<void> {
+    this.cancelledRuns.add(runId);
+    const nonTerminal = new Set<DocStatus>(NON_TERMINAL_STATUSES);
+    for (const e of this.docs.values()) {
+      if (e.runId !== runId || !nonTerminal.has(e.status)) continue;
+      e.status = "skipped";
+      e.skipReason = CANCELLED_REASON;
+    }
+  }
+
+  async isCancelled(docJobId: string): Promise<boolean> {
+    const runId = this.docs.get(docJobId)?.runId;
+    return runId !== null && runId !== undefined && this.cancelledRuns.has(runId);
   }
 
   async claimRoute(
@@ -190,6 +211,20 @@ export class MemoryDocState implements DocStateStore {
         pagesExpected: e.pagesExpected,
         dropReason: e.dropReason,
       }));
+  }
+
+  async listRunDocuments(runId: string): Promise<RunDocuments> {
+    const own = [...this.docs.values()]
+      .filter((e) => e.runId === runId)
+      .sort((a, b) => a.ark.localeCompare(b.ark));
+    return {
+      registered: own
+        .filter((e) => e.status === "done")
+        .map((e) => ({ ark: e.ark, pages: [...e.folios.values()].filter(Boolean).length })),
+      notIndexed: own
+        .filter((e) => e.status === "skipped" || e.status === "excluded")
+        .map((e) => ({ ark: e.ark, reason: e.skipReason ?? UNSPECIFIED_REASON })),
+    };
   }
 
   async donePageCount(runId: string): Promise<number> {

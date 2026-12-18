@@ -71,6 +71,25 @@ export type ClusterQueueStage = z.infer<typeof clusterQueueStageSchema>
 export type ClusterQueueProgress = z.infer<typeof clusterQueueProgressSchema>
 
 /**
+ * `stats.documents` of a terminal event: where each document ended. `registered`
+ * are in the index; `notIndexed` were skipped, with the worker's reason. Failed
+ * documents are in `stats.errors[]`, not here. Optional on the wire (a worker
+ * older than the field does not send it); when present it must parse.
+ */
+export const terminalDocumentsSchema = z.object({
+  registered: z.array(z.object({ ark: z.string().min(1), pages: z.number().int().nonnegative() })),
+  notIndexed: z.array(z.object({ ark: z.string().min(1), reason: z.string().min(1) })),
+})
+export type TerminalDocuments = z.infer<typeof terminalDocumentsSchema>
+
+/** A terminal `stats` record whose `documents`, if present, is well formed. */
+const terminalStatsSchema = z
+  .record(z.string(), z.unknown())
+  .refine((stats) => stats.documents === undefined || terminalDocumentsSchema.safeParse(stats.documents).success, {
+    message: "stats.documents is malformed",
+  })
+
+/**
  * POST /api/internal/ingest/[job_id]/progress body (found bug B2, feedback
  * 2026-09-29 Track B), validated AFTER the HMAC check. `stats` /
  * `partialStats` stay loose records because the V1 and V2 worker shapes
@@ -91,12 +110,12 @@ export const clusterProgressEventSchema = z.discriminatedUnion("stage", [
   z.object({
     stage: z.literal(CLUSTER_TERMINAL_STAGE.DONE),
     chunksWritten: z.number().int().nonnegative(),
-    stats: z.record(z.string(), z.unknown()),
+    stats: terminalStatsSchema,
   }),
   z.object({
     stage: z.literal(CLUSTER_TERMINAL_STAGE.FAILED),
     error: z.string(),
-    partialStats: z.record(z.string(), z.unknown()).optional(),
+    partialStats: terminalStatsSchema.optional(),
   }),
 ])
 export type ClusterProgressEvent = z.infer<typeof clusterProgressEventSchema>

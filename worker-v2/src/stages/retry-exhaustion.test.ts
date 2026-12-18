@@ -51,7 +51,7 @@ test("metadata: transient manifest exhaustion → doc failed (not orphaned)", as
     pageCount: 3,
     manifestFault: { alwaysTransient: true, status: 500 },
   });
-  const stage = new MetadataStage({ queue: q, blob, log: logger }, bnf, ds, undefined, {
+  const stage = new MetadataStage({ queue: q, blob, isCancelled: async () => false, log: logger }, bnf, ds, undefined, {
     mistralEnabled: false,
   });
   await stage.start();
@@ -77,7 +77,7 @@ test("manifest: persistent 500 exhaustion → doc failed (not orphaned)", async 
     pageCount: 3,
     manifestFault: { alwaysTransient: true, status: 500 },
   });
-  const stage = new ManifestStage({ queue: q, blob, log: logger }, bnf, ds, undefined);
+  const stage = new ManifestStage({ queue: q, blob, isCancelled: async () => false, log: logger }, bnf, ds, undefined);
   await stage.start();
   const req: ManifestReq = { projectId: "p", docJobId: "d2", ark: "ark:/12148/m500", lane: "vision", meta: META };
   await ds.upsertDoc(req);
@@ -112,7 +112,7 @@ test("register: cluster failure exhaustion → doc failed (not orphaned in 'read
   await blob.putJson("embkey", { dim: 4, vectors: [[1, 2, 3, 4]] });
 
   const cluster = new AlwaysFailingCluster();
-  const stage = new RegisterStage({ queue: q, blob, log: logger }, cluster, ds);
+  const stage = new RegisterStage({ queue: q, blob, isCancelled: async () => false, log: logger }, cluster, ds);
   await stage.start();
   const doc: EmbeddedDoc = {
     projectId: "p",
@@ -142,7 +142,7 @@ test("register: happy path still marks done", async () => {
   await blob.putJson(keys.pages("ark:/12148/ok"), [{ ordre: 1, text: "hi" }]);
   await blob.putJson("embkey2", { dim: 4, vectors: [[1, 2, 3, 4]] });
 
-  const stage = new RegisterStage({ queue: q, blob, log: logger }, new FakeClusterSink(), ds);
+  const stage = new RegisterStage({ queue: q, blob, isCancelled: async () => false, log: logger }, new FakeClusterSink(), ds);
   await stage.start();
   await q.send(Q.register, {
     projectId: "p",

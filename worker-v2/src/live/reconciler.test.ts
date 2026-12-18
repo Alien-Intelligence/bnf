@@ -297,7 +297,7 @@ test("a canceled run is not swept (no re-drives, no callback)", async () => {
   const { docState, runStore, queue, reconciler, posts } = wire();
   await runStore.create(run("r1", 1));
   await docState.upsertDoc({ docJobId: "d1", projectId: "p1", ark: "ark:/12148/a", runId: "r1" });
-  await runStore.markCanceled("r1");
+  await runStore.cancel("r1");
 
   const summary = await reconciler.sweep();
 
