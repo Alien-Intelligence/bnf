@@ -8,9 +8,9 @@
  * Runs in a database of its own (created and dropped here), because the old
  * schema must be applied to an empty one. `npm run test:pg` / RUN.md.
  */
-import { after, before, describe, test } from "node:test";
+import { after, before, describe, mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { dirname, join } from "node:path";
@@ -19,7 +19,8 @@ import { Pool } from "pg";
 
 import { pgPoolConfig } from "../config.js";
 import { dropDatabaseWhenIdle } from "../core/test-database.js";
-import { PgDocState } from "./doc-state-pg.js";
+import { PgDocState, type SchemaApplyTimings } from "./doc-state-pg.js";
+import { PgRunStore } from "./run-store-pg.js";
 
 const PG_URL = process.env.WORKER_TEST_DATABASE_URL;
 if (process.env.WORKER_TEST_REQUIRE_PG === "1" && !PG_URL) {
@@ -50,6 +51,35 @@ async function until(check: () => Promise<boolean>, what = "the lock queue"): Pr
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
     await new Promise((r) => setTimeout(r, 50));
   }
+}
+
+/** schema.sql plus one more column: a release that changed the schema. */
+async function changedSchema(column: string): Promise<string> {
+  return (
+    (await readFile(join(here, "schema.sql"), "utf8")) +
+    `\nALTER TABLE sandbox_ingest_v2.ingest_run ADD COLUMN IF NOT EXISTS ${column} integer;\n`
+  );
+}
+
+/** lock_timeout below the server's 1 s deadlock_timeout; the ceiling far above every holder here. */
+const YIELDING: SchemaApplyTimings = { lockTimeoutMs: 700, retryBaseMs: 100, retryMaxMs: 400, ceilingMs: 30_000 };
+
+async function deadlockCount(db: Pool): Promise<number> {
+  await db.query("SELECT pg_stat_force_next_flush()");
+  const { rows } = await db.query<{ n: string }>(
+    "SELECT deadlocks::text AS n FROM pg_stat_database WHERE datname = current_database()",
+  );
+  return Number(rows[0]?.n);
+}
+
+/** Whether a session waits for ACCESS EXCLUSIVE on `table`. */
+async function schemaWaitsFor(db: Pool, table: string): Promise<boolean> {
+  const { rows } = await db.query(
+    `SELECT 1 FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
+      WHERE NOT l.granted AND l.mode = 'AccessExclusiveLock' AND c.relname = $1`,
+    [table],
+  );
+  return rows.length > 0;
 }
 
 async function snapshot(db: Pool, table: string): Promise<Map<string, Record<string, unknown>>> {
@@ -133,43 +163,39 @@ describe("schema.sql re-applied over rows written by 2844380", { skip: admin ? u
     }
   });
 
-  test("a deadlock with a running writer is lost by the schema, which applies again and succeeds", async () => {
+  test("a writer that needs a table the schema holds is let through: the schema yields, then applies", async () => {
+    // Was "a deadlock with a running writer is lost by the schema, which applies
+    // again and succeeds": the schema waited for the writer until Postgres chose a
+    // deadlock victim, and that was the schema. Now the same crossing (the writer
+    // holds the jobs table and wants a table the schema already holds) ends
+    // before any deadlock check: the schema's lock_timeout fires, it rolls back,
+    // the writer gets its table, and the schema applies after the writer commits.
+    // The writer's own deadlock check is 30 s away, so a deadlock could only ever
+    // be resolved against the schema; none happens at all.
     assert.ok(scratch);
     const db = scratch;
-    const deadlocks = async (): Promise<number> => {
-      await db.query("SELECT pg_stat_force_next_flush()");
-      const { rows } = await db.query<{ n: string }>(
-        "SELECT deadlocks::text AS n FROM pg_stat_database WHERE datname = current_database()",
-      );
-      return Number(rows[0]?.n);
-    };
-    const before = await deadlocks();
+    const before = await deadlockCount(db);
+    const warn = mock.method(console, "warn", () => undefined);
 
-    // The writer holds the jobs table, then wants the runs table: the schema's
-    // first ALTER takes runs and queues for jobs behind it. The writer's own
-    // deadlock check is far away, so the schema's check fires first and it is the victim.
     const writer = await db.connect();
     try {
       await writer.query("BEGIN");
       await writer.query("SET LOCAL deadlock_timeout = '30s'");
       await writer.query("LOCK TABLE sandbox_ingest_v2.document_ingest_job_v2 IN ROW EXCLUSIVE MODE");
       // A changed schema: an unchanged one is skipped and never queues behind the writer.
-      const migrating = new PgDocState(db, { schemaSql: await changedSchema() }).migrate();
-      await until(async () => {
-        const { rows } = await db.query(
-          `SELECT 1 FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
-            WHERE NOT l.granted AND c.relname = 'document_ingest_job_v2'`,
-        );
-        return rows.length > 0;
-      });
-      const writing = writer.query("LOCK TABLE sandbox_ingest_v2.ingest_run IN ROW EXCLUSIVE MODE");
-      await until(async () => (await deadlocks()) > before);
-      await writing;
+      const migrating = new PgDocState(db, { schemaSql: await changedSchema("zz_yield"), schemaTimings: YIELDING }).migrate();
+      await until(() => schemaWaitsFor(db, "document_ingest_job_v2"));
+      // The schema holds document_folio_v2 (it locks in name order) and queues for the jobs table.
+      await writer.query("LOCK TABLE sandbox_ingest_v2.document_folio_v2 IN ROW EXCLUSIVE MODE");
       await writer.query("COMMIT");
       await migrating;
     } finally {
       writer.release();
+      warn.mock.restore();
     }
+    assert.equal(warn.mock.callCount(), 1, "the schema gave way exactly once");
+    assert.equal(await hasColumn(db, "zz_yield"), true, "and then applied");
+    assert.equal(await deadlockCount(db), before, "no deadlock was detected");
   });
 });
 
@@ -190,13 +216,7 @@ test("migrate: a failed ROLLBACK does not hide why the schema was refused, and d
   assert.ok(released[0] instanceof Error, "a client in an unknown state never returns to the pool");
 });
 
-async function changedSchema(): Promise<string> {
-  return (await readFile(join(here, "schema.sql"), "utf8")) + CHANGED_TAIL;
-}
-
 const SCHEMA_TABLES = ["ingest_run", "document_ingest_job_v2", "document_folio_v2", "ocr_quality_backfill"];
-/** schema.sql plus one more column: a release that changed the schema. */
-const CHANGED_TAIL = "\nALTER TABLE sandbox_ingest_v2.ingest_run ADD COLUMN IF NOT EXISTS zz_changed integer;\n";
 
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
@@ -262,9 +282,145 @@ describe("schema.sql is applied only when it changed", { skip: admin ? undefined
 
   test("a changed schema.sql is applied and its hash recorded", async () => {
     assert.ok(db);
-    const changed = schemaText + CHANGED_TAIL;
+    const changed = await changedSchema("zz_changed");
     await new PgDocState(db, { schemaSql: changed }).migrate();
     assert.equal(await hasColumn(db, "zz_changed"), true);
     assert.equal(await appliedHash(db), sha256(changed));
+  });
+});
+
+/**
+ * A pool whose clients pause `afterRunRead` once, right after the SELECT that
+ * PgRunStore.open() makes to find an existing run of the app job: the point where
+ * it holds ACCESS SHARE on ingest_run and has not yet inserted.
+ */
+function pausingAfterRunRead(pool: Pool, afterRunRead: () => Promise<void>): Pool {
+  let paused = false;
+  return {
+    async connect() {
+      const client = await pool.connect();
+      const original = client.query;
+      const release = client.release.bind(client);
+      const query = original.bind(client) as (text: unknown, values?: unknown) => Promise<unknown>;
+      // The client goes back to the pool: undo the wrapping so the pool's own queries are untouched.
+      client.release = ((err?: Error | boolean) => {
+        client.query = original;
+        release(err);
+      }) as typeof client.release;
+      client.query = (async (text: unknown, values?: unknown) => {
+        const result = await query(text, values);
+        if (!paused && typeof text === "string" && text.includes("WHERE app_job_id = $1 ORDER BY created_at ASC LIMIT 1")) {
+          paused = true;
+          await afterRunRead();
+        }
+        return result;
+      }) as typeof client.query;
+      return client;
+    },
+  } as unknown as Pool;
+}
+
+describe("a schema that has to apply never costs a live writer its statement", { skip: admin ? undefined : "WORKER_TEST_DATABASE_URL is not set — the Postgres schema is not exercised" }, () => {
+  const names: string[] = [];
+  const pools: Pool[] = [];
+
+  /** A database whose tables exist and whose recorded schema is the committed one. */
+  async function migratedDatabase(setting?: string): Promise<Pool> {
+    assert.ok(admin && PG_URL);
+    const name = `zz_schema_yield_${randomBytes(4).toString("hex")}`;
+    await admin.query(`CREATE DATABASE ${name}`);
+    names.push(name);
+    if (setting) await admin.query(`ALTER DATABASE ${name} SET ${setting}`);
+    const db = new Pool(pgPoolConfig(urlFor(PG_URL, name)));
+    pools.push(db);
+    await new PgDocState(db).migrate();
+    return db;
+  }
+
+  after(async () => {
+    await Promise.all(pools.map((p) => p.end()));
+    if (admin) for (const n of names) await dropDatabaseWhenIdle(admin, n);
+  });
+
+  test("open() read the run, the schema took its locks, open() inserts: open succeeds, the schema yields then applies", async () => {
+    // probe-openloses2: open's SELECT, then the schema asks for ACCESS EXCLUSIVE on
+    // ingest_run, then open's INSERT. Before the yield the schema and the INSERT
+    // deadlocked and open() could be the victim (a 500 on POST /ingest).
+    const db = await migratedDatabase();
+    const before = await deadlockCount(db);
+    const warn = mock.method(console, "warn", () => undefined);
+    const runId = randomUUID();
+    let migrating: Promise<void> | undefined;
+    const store = new PgRunStore(
+      pausingAfterRunRead(db, async () => {
+        migrating = new PgDocState(db, { schemaSql: await changedSchema("zz_open"), schemaTimings: YIELDING }).migrate();
+        await until(() => schemaWaitsFor(db, "ingest_run"));
+      }),
+    );
+    try {
+      const opened = await store.open(
+        { runId, appJobId: `job-${runId}`, projectId: "p", callbackUrl: "http://x/cb", callbackSecret: "s", targetVersionId: "v", totalDocs: 1 },
+        [{ docJobId: randomUUID(), projectId: "p", ark: "ark:/12148/zzforced", runId }],
+      );
+      assert.equal(opened.created, true);
+      assert.ok(migrating);
+      await migrating;
+    } finally {
+      warn.mock.restore();
+    }
+    assert.ok(warn.mock.callCount() >= 1, "the schema gave way");
+    const { rows } = await db.query("SELECT 1 FROM sandbox_ingest_v2.document_ingest_job_v2 WHERE run_id = $1", [runId]);
+    assert.equal(rows.length, 1, "open's documents were written");
+    assert.equal(await hasColumn(db, "zz_open"), true, "the schema applied after the writer committed");
+    assert.equal(await deadlockCount(db), before, "no deadlock was detected");
+  });
+
+  test("a holder that outlasts the ceiling fails the apply with a clear error, in bounded time, and nothing is applied", async () => {
+    const db = await migratedDatabase();
+    const ceilingMs = 2_000;
+    const timings: SchemaApplyTimings = { lockTimeoutMs: 200, retryBaseMs: 50, retryMaxMs: 200, ceilingMs };
+    const hashBefore = await appliedHash(db);
+    const holder = await db.connect();
+    try {
+      await holder.query("BEGIN");
+      await holder.query("LOCK TABLE sandbox_ingest_v2.ingest_run IN ROW EXCLUSIVE MODE");
+      const started = Date.now();
+      await assert.rejects(
+        new PgDocState(db, { schemaSql: await changedSchema("zz_ceiling"), schemaTimings: timings }).migrate(),
+        (e) => e instanceof Error && new RegExp(`could not lock .* within ${ceilingMs} ms \\(\\d+ attempts`).test(e.message),
+      );
+      assert.ok(Date.now() - started < ceilingMs + 3_000, "returned within the ceiling plus slack");
+    } finally {
+      await holder.query("ROLLBACK");
+      holder.release();
+    }
+    assert.equal(await hasColumn(db, "zz_ceiling"), false);
+    assert.equal(await appliedHash(db), hashBefore);
+  });
+
+  test("with a server deadlock_timeout below lock_timeout, a schema chosen as deadlock victim is applied again", async () => {
+    // The 40P01 retry is what remains for a server configured so: the schema's own
+    // deadlock check (100 ms) fires before its lock_timeout (700 ms).
+    const db = await migratedDatabase("deadlock_timeout = '100ms'");
+    const before = await deadlockCount(db);
+    const warn = mock.method(console, "warn", () => undefined);
+    const writer = await db.connect();
+    try {
+      await writer.query("BEGIN");
+      await writer.query("SET LOCAL deadlock_timeout = '30s'");
+      await writer.query("LOCK TABLE sandbox_ingest_v2.document_ingest_job_v2 IN ROW EXCLUSIVE MODE");
+      const migrating = new PgDocState(db, { schemaSql: await changedSchema("zz_victim"), schemaTimings: YIELDING }).migrate();
+      await until(() => schemaWaitsFor(db, "document_ingest_job_v2"));
+      const writing = writer.query("LOCK TABLE sandbox_ingest_v2.document_folio_v2 IN ROW EXCLUSIVE MODE");
+      await until(async () => (await deadlockCount(db)) > before);
+      await writing;
+      await writer.query("COMMIT");
+      await migrating;
+    } finally {
+      writer.release();
+      warn.mock.restore();
+    }
+    assert.equal(await hasColumn(db, "zz_victim"), true);
+    assert.equal((await deadlockCount(db)) - before, 1, "exactly the schema's deadlock, retried");
   });
 });

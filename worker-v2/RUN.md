@@ -10,7 +10,8 @@ This doc covers running it locally and the three acceptance gates from the goal.
 npm test          # 100+ unit tests + a full fake-mode integration run
 # The Postgres contract suite of the OCR backfill store (skipped by `npm test`
 # without a database). Point it at a Postgres YOU own — it applies schema.sql
-# (idempotent) and only touches rows under a unique test ARK prefix:
+# (idempotent; a boot whose schema.sql hash equals sandbox_ingest_v2.schema_applied
+# applies nothing and locks no table) and only touches rows under a unique test ARK prefix:
 WORKER_TEST_DATABASE_URL=postgresql://… npm run test:pg   # fails, never skips, without the URL
 npm run typecheck # tsc --noEmit, 0 errors
 ```

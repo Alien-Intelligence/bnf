@@ -98,11 +98,32 @@ const SCHEMA_APPLIED = "sandbox_ingest_v2.schema_applied";
 
 /** Postgres SQLSTATE of a transaction chosen as a deadlock victim. */
 const PG_DEADLOCK_DETECTED = "40P01";
-/** Applying the schema again after losing a deadlock: attempts and first backoff. */
-const MIGRATE_DEADLOCK_ATTEMPTS = 5;
-const MIGRATE_DEADLOCK_BACKOFF_MS = 100;
+/** Postgres SQLSTATE of a lock wait cut off by `lock_timeout`. */
+const PG_LOCK_NOT_AVAILABLE = "55P03";
 
-const isDeadlock = (e: unknown): boolean => (e as { code?: unknown } | null)?.code === PG_DEADLOCK_DETECTED;
+const hasCode = (e: unknown, code: string): boolean => (e as { code?: unknown } | null)?.code === code;
+
+/**
+ * How applying a changed schema.sql gives way to the writers of a serving pod. Each
+ * attempt waits for its locks at most `lockTimeoutMs`, which must stay below the
+ * server's `deadlock_timeout` (1 s by default): the schema then gives up before
+ * any writer's deadlock check runs, so it is never the cause of a writer's 40P01.
+ * An attempt that gave up is retried after `retryBaseMs`, doubling up to
+ * `retryMaxMs`, until `ceilingMs` have passed since migrate() began.
+ */
+export interface SchemaApplyTimings {
+  lockTimeoutMs: number;
+  retryBaseMs: number;
+  retryMaxMs: number;
+  ceilingMs: number;
+}
+
+export const DEFAULT_SCHEMA_APPLY_TIMINGS: SchemaApplyTimings = {
+  lockTimeoutMs: 500,
+  retryBaseMs: 100,
+  retryMaxMs: 2_000,
+  ceilingMs: 120_000,
+};
 
 /** Anything that runs a query: the pool, or one client of a transaction. */
 export interface Queryable {
@@ -147,17 +168,20 @@ export async function insertDocRows(db: Queryable, refs: DocSeed[]): Promise<voi
 
 export interface PgDocStateOptions {
   schemaSql?: string;
+  schemaTimings?: SchemaApplyTimings;
 }
 
 export class PgDocState implements DocStateStore {
   private readonly schemaSql: string | undefined;
+  private readonly schemaTimings: SchemaApplyTimings;
 
-  /** `options.schemaSql`: the text to apply instead of schema.sql's (tests). */
+  /** `options.schemaSql`: the text to apply instead of schema.sql's; `schemaTimings` (tests). */
   constructor(
     private readonly pool: Pool,
     options: PgDocStateOptions = {},
   ) {
     this.schemaSql = options.schemaSql;
+    this.schemaTimings = options.schemaTimings ?? DEFAULT_SCHEMA_APPLY_TIMINGS;
   }
 
   /**
@@ -175,28 +199,52 @@ export class PgDocState implements DocStateStore {
    * nothing. The hash is read and written only under the advisory lock. A
    * database from before this table has no row: it applies once and records it.
    *
-   * The ALTERs also queue behind a running ingest transaction, which takes the
-   * same tables in the other order; Postgres then picks one of the two as the
-   * deadlock victim. When that is the schema, it is nothing but a lost race,
-   * and applying it again (whole transaction, bounded, backed off) is correct:
-   * the script is idempotent. Any other error, or the last attempt, throws.
+   * A schema that does apply gives way to the writers instead of racing them. One
+   * transaction first takes `lock_timeout` below the server's `deadlock_timeout`,
+   * then ACCESS EXCLUSIVE on every table the schema already has, and only then runs
+   * schema.sql. Its statements would otherwise take SHARE (`CREATE INDEX IF NOT
+   * EXISTS`) and then ask for ACCESS EXCLUSIVE (`ALTER … ADD COLUMN IF NOT
+   * EXISTS`) on the same table: that upgrade, queued behind a writer that has read
+   * the table and is about to write it, is a deadlock, and Postgres chose the
+   * writer (POST /ingest answered 500) as often as the schema. Waiting for the
+   * locks one table at a time under `lock_timeout`, the schema either has them all
+   * or rolls back (55P03) and is retried with backoff, bounded by `ceilingMs`; a
+   * writer queued behind it is let through meanwhile.
+   *
+   * A 40P01 is still retried the same way: it cannot come from this ordering on a
+   * stock server, but `deadlock_timeout` is a server setting, and one below
+   * `lockTimeoutMs` lets the schema's own check fire first. The script is
+   * idempotent, so applying it again is correct. Any other error throws.
    */
   async migrate(): Promise<void> {
     const sql = this.schemaSql ?? (await readFile(join(dirname(fileURLToPath(import.meta.url)), "schema.sql"), "utf8"));
     const sha256 = createHash("sha256").update(sql).digest("hex");
-    for (let attempt = 1; ; attempt++) {
+    const { lockTimeoutMs, retryBaseMs, retryMaxMs, ceilingMs } = this.schemaTimings;
+    const deadline = Date.now() + ceilingMs;
+    for (let attempt = 0; ; attempt++) {
       try {
-        await this.applySchemaOnce(sql, sha256);
+        await this.applySchemaOnce(sql, sha256, lockTimeoutMs);
         return;
       } catch (e) {
-        if (!isDeadlock(e) || attempt === MIGRATE_DEADLOCK_ATTEMPTS) throw e;
-        await delay(MIGRATE_DEADLOCK_BACKOFF_MS * 2 ** (attempt - 1) * (1 + Math.random()));
+        if (!hasCode(e, PG_LOCK_NOT_AVAILABLE) && !hasCode(e, PG_DEADLOCK_DETECTED)) throw e;
+        const pause = Math.min(retryMaxMs, retryBaseMs * 2 ** attempt);
+        if (Date.now() + pause >= deadline) {
+          throw new Error(
+            `PgDocState.migrate: could not lock the sandbox_ingest_v2 schema to apply schema.sql within ${ceilingMs} ms ` +
+              `(${attempt + 1} attempts: another session kept its locks)`,
+            { cause: e },
+          );
+        }
+        console.warn(`[schema] attempt ${attempt + 1} gave way to another session (${String((e as { code?: unknown }).code)}); retrying in ${pause} ms`);
+        await delay(pause);
       }
     }
   }
 
-  private async applySchemaOnce(sql: string, sha256: string): Promise<void> {
+  private async applySchemaOnce(sql: string, sha256: string, lockTimeoutMs: number): Promise<void> {
     await inTransaction(this.pool, async (client) => {
+      // Bounds every lock wait of the transaction, the advisory lock's included.
+      await client.query("SELECT set_config('lock_timeout', $1, true)", [`${lockTimeoutMs}ms`]);
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [SCHEMA_LOCK_KEY]);
       // Neither statement locks an existing table: both only look up a name.
       await client.query("CREATE SCHEMA IF NOT EXISTS sandbox_ingest_v2");
@@ -209,6 +257,16 @@ export class PgDocState implements DocStateStore {
       );
       const { rows } = await client.query<{ schema_sha256: string }>(`SELECT schema_sha256 FROM ${SCHEMA_APPLIED}`);
       if (rows[0]?.schema_sha256 === sha256) return;
+      // A new database has no table yet: nothing to lock, and no writer to wait for.
+      const existing = await client.query<{ name: string }>(
+        `SELECT format('%I.%I', n.nspname, c.relname) AS name
+           FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE n.nspname = 'sandbox_ingest_v2' AND c.relkind IN ('r', 'p') AND c.relname <> 'schema_applied'
+          ORDER BY c.relname`,
+      );
+      if (existing.rows.length > 0) {
+        await client.query(`LOCK TABLE ${existing.rows.map((r) => r.name).join(", ")} IN ACCESS EXCLUSIVE MODE`);
+      }
       await client.query(sql);
       await client.query(
         `INSERT INTO ${SCHEMA_APPLIED} (only_row, schema_sha256) VALUES (true, $1)
