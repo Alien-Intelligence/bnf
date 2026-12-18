@@ -144,6 +144,11 @@ confirmed: such a doc is skipped as `paid_ocr_not_confirmed`.
 The terminal event's `stats.documents` lists `registered` (ark, pages) and `notIndexed`
 (ark, reason); about 60 bytes per doc, so a 20 000-doc run stays near 1.2 MB.
 
+**Deploy order: the app deploys BEFORE the worker.** The worker reads the app's
+confirmation column (`paid_ocr_confirmed`, written from `paidOcrArks`) and treats a doc
+without it as unconfirmed, so a worker rolled ahead of the app skips every mistral-lane doc
+as `paid_ocr_not_confirmed`.
+
 **Deploy rule:** do not roll this worker while a run opened by the previous release is
 active and holds docs that still wait for the mistral lane (its rows have no confirmation).
 Roll when no run has `paid_ocr_confirmed IS NULL` docs in a non-terminal status:

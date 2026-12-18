@@ -58,6 +58,17 @@ export class OcrSubmitStage extends PipelineStage<DocReady, OcrBatchRef> {
   }
 
   async process(doc: DocReady, ctx: StageContext): Promise<StageOutcome<OcrBatchRef>> {
+    // A guard independent of the metadata stage's routing: only a doc whose row
+    // carries the app's confirmation goes any further. It sits above the cached
+    // batch reuse: a batch bought for ANOTHER project is no licence for this
+    // doc to reach the poll, embed and register stages. A row with no flag
+    // (opened before the column existed) is not confirmed.
+    const row = await this.docState.get(doc.docJobId);
+    if (row?.paidOcrConfirmed !== true) {
+      await this.docState.setStatus(doc.docJobId, "skipped", { skipReason: PAID_OCR_NOT_CONFIRMED });
+      ctx.log.warn("ocr_submit_not_confirmed", { ark: doc.ark, docJobId: doc.docJobId });
+      return { kind: "skip", reason: PAID_OCR_NOT_CONFIRMED };
+    }
     let handle = await this.blob.getJson<BatchHandle>(keys.ocrBatch(doc.ark));
     if (!handle) {
       const folios: Array<{ ordre: number; image: Buffer }> = [];
@@ -67,15 +78,6 @@ export class OcrSubmitStage extends PipelineStage<DocReady, OcrBatchRef> {
       }
       if (folios.length === 0) {
         return failDoc(this.docState, doc.docJobId, "ocr_submit_no_images");
-      }
-      // A guard independent of the metadata stage's routing: only a doc
-      // whose row carries the app's confirmation is ever sent to Mistral. A row
-      // with no flag (opened before the column existed) is not confirmed.
-      const row = await this.docState.get(doc.docJobId);
-      if (row?.paidOcrConfirmed !== true) {
-        await this.docState.setStatus(doc.docJobId, "skipped", { skipReason: PAID_OCR_NOT_CONFIRMED });
-        ctx.log.warn("ocr_submit_not_confirmed", { ark: doc.ark, docJobId: doc.docJobId });
-        return { kind: "skip", reason: PAID_OCR_NOT_CONFIRMED };
       }
       // The paid call: not for a cancelled run. The batch handle of an earlier
       // run is kept and reused as ever (the work is already bought).
