@@ -86,8 +86,9 @@ test("describe: cancelled after folio 1 of 3 → no further call, no pages artif
   const ds = new MemoryDocState();
   await readyRow(ds, "vision");
   await withImages(blob);
-  // deliver start (1) and folio 1 (2) pass; folio 2 is refused.
-  const cancel = cancelAfter(2);
+  // deliver start (1) and folio 1 (before the read (2), before the call (3))
+  // pass; folio 2 is refused.
+  const cancel = cancelAfter(3);
   const calls: number[] = [];
   const emitted = await collect<PreparedDoc>(q, Q.embed);
   const stage = new DescribeStage(
@@ -105,6 +106,49 @@ test("describe: cancelled after folio 1 of 3 → no further call, no pages artif
   assert.equal(await blob.getJson(keys.pages(ARK)), null, "no partial pages for the shared resume key");
   assert.equal(await blob.getJson(keys.ocrQuality(ARK)), null, "no quality artifact");
   assert.deepEqual(emitted, [], "nothing emitted");
+});
+
+test("describe: cancelled while the folio image is being read → no paid call, no pages, run ends cancelled", async () => {
+  const q = new MemoryQueue();
+  const ds = new MemoryDocState();
+  await readyRow(ds, "vision");
+  let cancelled = false;
+  let releaseRead!: () => void;
+  const readHeld = new Promise<void>((resolve) => (releaseRead = resolve));
+  let readStarted!: () => void;
+  const readPending = new Promise<void>((resolve) => (readStarted = resolve));
+  // The folio image read is held open: the cancel lands while it is pending.
+  class HeldImageRead extends MemoryBlobStore {
+    override async getBytes(key: string): Promise<Buffer | null> {
+      if (key !== keys.image(ARK, 1)) return super.getBytes(key);
+      readStarted();
+      await readHeld;
+      return super.getBytes(key);
+    }
+  }
+  const blob = new HeldImageRead();
+  await blob.putBytes(keys.image(ARK, 1), Buffer.from("IMG 1"));
+  const calls: number[] = [];
+  const emitted = await collect<PreparedDoc>(q, Q.embed);
+  const stage = new DescribeStage(
+    deps(q, blob, async () => cancelled),
+    { async describe(i) { calls.push(i.ordre); return `d${i.ordre}`; } },
+    ds,
+    undefined,
+    { callConcurrency: 1 },
+  );
+  await stage.start();
+  await q.send(Q.describe, { ...docReady("vision"), folios: [1] });
+  await readPending;
+  cancelled = true;
+  releaseRead();
+  await q.idle();
+
+  assert.deepEqual(calls, [], "the paid describer is never called");
+  assert.equal(await blob.getJson(keys.pages(ARK)), null, "no pages for the shared resume key");
+  assert.equal(await blob.getJson(keys.ocrQuality(ARK)), null, "no quality artifact");
+  assert.deepEqual(emitted, [], "nothing emitted");
+  assert.equal((await ds.get(DOC_JOB_ID))?.status, "ready", "no failure recorded: the run ends as cancelled, not failed");
 });
 
 test("ocr-submit: cancelled after the images are loaded → not submitted, no batch handle", async () => {

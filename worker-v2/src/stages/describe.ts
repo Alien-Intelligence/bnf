@@ -83,7 +83,8 @@ export class DescribeStage extends PipelineStage<DocReady, PreparedDoc> {
         this.callGate.run(async (): Promise<PreparedPage | null> => {
           // Each call is paid: stop at the delivery ceiling and for a cancelled
           // run. A throw here (ceiling, or the check itself failing) ends the
-          // delivery; it is not a folio failure.
+          // delivery; it is not a folio failure. This first check only spares
+          // the image read of a run already cancelled.
           ctx.signal.throwIfAborted();
           if (cancelled || (await ctx.isCancelled())) {
             cancelled = true;
@@ -91,6 +92,12 @@ export class DescribeStage extends PipelineStage<DocReady, PreparedDoc> {
           }
           const image = await this.blob.getBytes(keys.image(doc.ark, ordre));
           if (!image) return null;
+          // The check that counts: the last await before the paid call, so a
+          // cancel landing during the image read still stops it.
+          if (cancelled || (await ctx.isCancelled())) {
+            cancelled = true;
+            return null;
+          }
           try {
             const text = await this.describer.describe({ ark: doc.ark, ordre, image, meta: doc.meta });
             return text.trim().length > 0 ? { ordre, text } : null;
