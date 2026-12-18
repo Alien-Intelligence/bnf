@@ -199,7 +199,9 @@ if (pool) {
     assert.equal(terminalDeliveryOf((await store.get(i.runId))!), TERMINAL_DELIVERY.PENDING);
   });
 
-  // The give-up backfill runs inside every migrate(), also the ones other test files
+  const forgetAppliedSchema = (db: Pool): Promise<unknown> => db.query("DELETE FROM sandbox_ingest_v2.schema_applied");
+
+  // The give-up backfill runs inside every migrate() that applies the schema, also the ones other test files
   // (running in parallel on the shared database) trigger: this test owns a database,
   // or those boots would flip its legacy row before the assertion that it is still unflagged.
   test("postgres: a row given up before the column existed is reported abandoned after the schema applies; a user cancel stays pending", async () => {
@@ -223,12 +225,16 @@ if (pool) {
       await store.cancel(userCanceled.runId);
       assert.equal((await store.get(legacy.runId))!.terminalAbandoned, false, "before the schema re-applies");
 
+      // A boot applies schema.sql, backfill included, only when its hash is not the recorded one
+      // (a new release, or a database from before the hash): forget it, as that database has.
+      await forgetAppliedSchema(own);
       await new PgDocState(own).migrate();
 
       assert.equal(terminalDeliveryOf((await store.get(legacy.runId))!), TERMINAL_DELIVERY.ABANDONED);
       assert.equal(terminalDeliveryOf((await store.get(userCanceled.runId))!), TERMINAL_DELIVERY.PENDING);
       // Idempotent, and a redelivered row does not match again.
       assert.equal(await store.redeliverAbandoned(legacy.runId), true);
+      await forgetAppliedSchema(own);
       await new PgDocState(own).migrate();
       assert.equal(terminalDeliveryOf((await store.get(legacy.runId))!), TERMINAL_DELIVERY.PENDING);
     } finally {

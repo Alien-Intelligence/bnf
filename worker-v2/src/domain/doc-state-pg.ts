@@ -10,6 +10,7 @@
  *    RETURNING) so exactly one caller wins the route even under concurrent
  *    folio-result deliveries — no read-modify-write race.
  */
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -89,6 +90,12 @@ function toDocRow(r: JobRow): DocRow {
 /** The advisory-lock key serializing schema.sql across workers (see migrate). */
 const SCHEMA_LOCK_KEY = "sandbox_ingest_v2.schema";
 
+/**
+ * One row: the sha256 of the schema.sql text last applied completely. A boot whose
+ * schema.sql hashes the same applies nothing and so takes no table lock (see migrate).
+ */
+const SCHEMA_APPLIED = "sandbox_ingest_v2.schema_applied";
+
 /** Postgres SQLSTATE of a transaction chosen as a deadlock victim. */
 const PG_DEADLOCK_DETECTED = "40P01";
 /** Applying the schema again after losing a deadlock: attempts and first backoff. */
@@ -138,8 +145,20 @@ export async function insertDocRows(db: Queryable, refs: DocSeed[]): Promise<voi
   }
 }
 
+export interface PgDocStateOptions {
+  schemaSql?: string;
+}
+
 export class PgDocState implements DocStateStore {
-  constructor(private readonly pool: Pool) {}
+  private readonly schemaSql: string | undefined;
+
+  /** `options.schemaSql`: the text to apply instead of schema.sql's (tests). */
+  constructor(
+    private readonly pool: Pool,
+    options: PgDocStateOptions = {},
+  ) {
+    this.schemaSql = options.schemaSql;
+  }
 
   /**
    * Apply schema.sql (idempotent). Call once at startup. Serialized across
@@ -147,7 +166,14 @@ export class PgDocState implements DocStateStore {
    * script, whose ALTERs take table locks in an order the other session's
    * statements cross, and Postgres killed one with a deadlock. The transaction
    * lock (pgbouncer-safe: it is released at COMMIT, not held by a session)
-   * makes the second boot wait for the first, then re-apply over its result.
+   * makes the second boot wait for the first, then look at its result.
+   *
+   * A boot whose schema.sql is the one already applied (same sha256, recorded in
+   * `schema_applied` in the transaction that applied it) applies nothing: the
+   * script's `CREATE INDEX IF NOT EXISTS` takes SHARE and its ALTERs then
+   * ACCESS EXCLUSIVE on tables a serving pod is writing, even when they change
+   * nothing. The hash is read and written only under the advisory lock. A
+   * database from before this table has no row: it applies once and records it.
    *
    * The ALTERs also queue behind a running ingest transaction, which takes the
    * same tables in the other order; Postgres then picks one of the two as the
@@ -156,11 +182,11 @@ export class PgDocState implements DocStateStore {
    * the script is idempotent. Any other error, or the last attempt, throws.
    */
   async migrate(): Promise<void> {
-    const here = dirname(fileURLToPath(import.meta.url));
-    const sql = await readFile(join(here, "schema.sql"), "utf8");
+    const sql = this.schemaSql ?? (await readFile(join(dirname(fileURLToPath(import.meta.url)), "schema.sql"), "utf8"));
+    const sha256 = createHash("sha256").update(sql).digest("hex");
     for (let attempt = 1; ; attempt++) {
       try {
-        await this.applySchemaOnce(sql);
+        await this.applySchemaOnce(sql, sha256);
         return;
       } catch (e) {
         if (!isDeadlock(e) || attempt === MIGRATE_DEADLOCK_ATTEMPTS) throw e;
@@ -169,10 +195,26 @@ export class PgDocState implements DocStateStore {
     }
   }
 
-  private async applySchemaOnce(sql: string): Promise<void> {
+  private async applySchemaOnce(sql: string, sha256: string): Promise<void> {
     await inTransaction(this.pool, async (client) => {
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [SCHEMA_LOCK_KEY]);
+      // Neither statement locks an existing table: both only look up a name.
+      await client.query("CREATE SCHEMA IF NOT EXISTS sandbox_ingest_v2");
+      await client.query(
+        `CREATE TABLE IF NOT EXISTS ${SCHEMA_APPLIED} (
+           only_row      boolean PRIMARY KEY DEFAULT true CHECK (only_row),
+           schema_sha256 text NOT NULL,
+           applied_at    timestamptz NOT NULL DEFAULT now()
+         )`,
+      );
+      const { rows } = await client.query<{ schema_sha256: string }>(`SELECT schema_sha256 FROM ${SCHEMA_APPLIED}`);
+      if (rows[0]?.schema_sha256 === sha256) return;
       await client.query(sql);
+      await client.query(
+        `INSERT INTO ${SCHEMA_APPLIED} (only_row, schema_sha256) VALUES (true, $1)
+         ON CONFLICT (only_row) DO UPDATE SET schema_sha256 = EXCLUDED.schema_sha256, applied_at = now()`,
+        [sha256],
+      );
     });
   }
 

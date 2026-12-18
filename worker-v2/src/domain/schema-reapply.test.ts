@@ -8,15 +8,17 @@
  * Runs in a database of its own (created and dropped here), because the old
  * schema must be applied to an empty one. `npm run test:pg` / RUN.md.
  */
-import { after, describe, test } from "node:test";
+import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Pool } from "pg";
 
 import { pgPoolConfig } from "../config.js";
+import { dropDatabaseWhenIdle } from "../core/test-database.js";
 import { PgDocState } from "./doc-state-pg.js";
 
 const PG_URL = process.env.WORKER_TEST_DATABASE_URL;
@@ -151,7 +153,8 @@ describe("schema.sql re-applied over rows written by 2844380", { skip: admin ? u
       await writer.query("BEGIN");
       await writer.query("SET LOCAL deadlock_timeout = '30s'");
       await writer.query("LOCK TABLE sandbox_ingest_v2.document_ingest_job_v2 IN ROW EXCLUSIVE MODE");
-      const migrating = new PgDocState(db).migrate();
+      // A changed schema: an unchanged one is skipped and never queues behind the writer.
+      const migrating = new PgDocState(db, { schemaSql: await changedSchema() }).migrate();
       await until(async () => {
         const { rows } = await db.query(
           `SELECT 1 FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
@@ -185,4 +188,83 @@ test("migrate: a failed ROLLBACK does not hide why the schema was refused, and d
   await assert.rejects(new PgDocState(pool).migrate(), (e) => e instanceof Error && e.cause === refused);
   assert.equal(released.length, 1);
   assert.ok(released[0] instanceof Error, "a client in an unknown state never returns to the pool");
+});
+
+async function changedSchema(): Promise<string> {
+  return (await readFile(join(here, "schema.sql"), "utf8")) + CHANGED_TAIL;
+}
+
+const SCHEMA_TABLES = ["ingest_run", "document_ingest_job_v2", "document_folio_v2", "ocr_quality_backfill"];
+/** schema.sql plus one more column: a release that changed the schema. */
+const CHANGED_TAIL = "\nALTER TABLE sandbox_ingest_v2.ingest_run ADD COLUMN IF NOT EXISTS zz_changed integer;\n";
+
+const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
+
+async function appliedHash(db: Pool): Promise<string | undefined> {
+  const { rows } = await db.query<{ schema_sha256: string }>("SELECT schema_sha256 FROM sandbox_ingest_v2.schema_applied");
+  return rows[0]?.schema_sha256;
+}
+
+async function hasColumn(db: Pool, column: string): Promise<boolean> {
+  const { rows } = await db.query(
+    "SELECT 1 FROM information_schema.columns WHERE table_schema = 'sandbox_ingest_v2' AND column_name = $1",
+    [column],
+  );
+  return rows.length > 0;
+}
+
+describe("schema.sql is applied only when it changed", { skip: admin ? undefined : "WORKER_TEST_DATABASE_URL is not set — the Postgres schema is not exercised" }, () => {
+  const name = `zz_schema_hash_${randomBytes(4).toString("hex")}`;
+  let db: Pool | null = null;
+  let schemaText = "";
+
+  before(async () => {
+    assert.ok(admin && PG_URL);
+    await admin.query(`CREATE DATABASE ${name}`);
+    db = new Pool(pgPoolConfig(urlFor(PG_URL, name)));
+    schemaText = await readFile(join(here, "schema.sql"), "utf8");
+  });
+  after(async () => {
+    await db?.end();
+    if (admin) await dropDatabaseWhenIdle(admin, name);
+  });
+
+  test("the first apply records the sha256 of schema.sql, a database from before the table applies once and records it", async () => {
+    assert.ok(db);
+    await new PgDocState(db).migrate();
+    assert.equal(await appliedHash(db), sha256(schemaText));
+
+    // A database written by the release before this table: no row, everything else there.
+    await db.query("DROP TABLE sandbox_ingest_v2.schema_applied");
+    await db.query("ALTER TABLE sandbox_ingest_v2.ingest_run DROP COLUMN terminal_post_failures");
+    await new PgDocState(db).migrate();
+    assert.equal(await appliedHash(db), sha256(schemaText));
+    assert.equal(await hasColumn(db, "terminal_post_failures"), true, "applied once: the missing column is back");
+  });
+
+  test("a second boot with schema.sql unchanged takes no lock on the tables", async () => {
+    assert.ok(db);
+    const holder = await db.connect();
+    try {
+      await holder.query("BEGIN");
+      for (const t of SCHEMA_TABLES) await holder.query(`LOCK TABLE sandbox_ingest_v2.${t} IN ROW EXCLUSIVE MODE`);
+      // A schema apply would queue its ACCESS EXCLUSIVE behind the holder for as long as it lives.
+      const migrated = await Promise.race([
+        new PgDocState(db).migrate().then(() => "migrated"),
+        delay(3_000).then(() => "blocked"),
+      ]);
+      assert.equal(migrated, "migrated");
+    } finally {
+      await holder.query("ROLLBACK");
+      holder.release();
+    }
+  });
+
+  test("a changed schema.sql is applied and its hash recorded", async () => {
+    assert.ok(db);
+    const changed = schemaText + CHANGED_TAIL;
+    await new PgDocState(db, { schemaSql: changed }).migrate();
+    assert.equal(await hasColumn(db, "zz_changed"), true);
+    assert.equal(await appliedHash(db), sha256(changed));
+  });
 });
