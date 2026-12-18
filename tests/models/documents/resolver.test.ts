@@ -60,6 +60,9 @@ const SYNTHETIC_ARKS: Readonly<Record<number, string>> = {
   26: "ark:/12148/bpt6k9400026",
   30: "ark:/12148/bpt6k9400030",
   31: "ark:/12148/bpt6k9400031",
+  40: "ark:/12148/bpt6k9400040",
+  41: "ark:/12148/bpt6k9400041",
+  42: "ark:/12148/bpt6k9400042",
 }
 
 const ARK = (slot: number): string => {
@@ -329,6 +332,77 @@ test("the ceiling covers the whole drain: a rerun requested meanwhile does not r
   const drain = resolvePendingForProject(project.id, { client: slow, maxDrainMs: 30, signal: runaway.signal })
   assert.equal(await settlement(drain), "settled", "the drain outlived its ceiling")
   assert.equal(passes, 1, `expected exactly one pass to reach the BnF call, got ${passes}`)
+})
+
+/** A promise whose resolution the test controls: a gate that holds a BnF call open without any sleep. */
+function gate(): { open: () => void; opened: Promise<void> } {
+  let open: () => void = () => {}
+  const opened = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  return { open, opened }
+}
+
+test("concurrent calls for one project merge into a single drain", async () => {
+  const a = ARK(40)
+  const project = await freshProject("resolver-single-drain", [a])
+  const held = gate()
+  const entered = gate()
+  const first = fake((ark) => ok(ark))
+  const holding = (): DocumentResolveClient => ({
+    async resolveArks(arks, opts) {
+      entered.open()
+      await held.opened
+      return first.factory().resolveArks(arks, opts)
+    },
+  })
+  const second = fake((ark) => ok(ark))
+  const drain = resolvePendingForProject(project.id, { client: holding })
+  try {
+    await entered.opened
+    // The first drain is parked inside its BnF call. A second call must hand
+    // its work to that drain and return: it never starts a drain of its own.
+    await resolvePendingForProject(project.id, { client: second.factory })
+    assert.deepEqual(second.calls, [], "a concurrent call started its own drain")
+  } finally {
+    held.open()
+  }
+  await drain
+  assert.equal(first.calls.length, 1, "the one drain resolves the row once")
+  assert.equal((await doc(project.id, a)).resolveStatus, DOCUMENT_RESOLVE_STATUS.RESOLVED)
+})
+
+test("rows added while a drain runs are picked up by that drain's rerun", async () => {
+  const a = ARK(41)
+  const b = ARK(42)
+  const project = await freshProject("resolver-rerun-picks-up", [a])
+  const held = gate()
+  const entered = gate()
+  const { factory, calls } = fake((ark) => ok(ark))
+  const inner = factory()
+  let firstPass = true
+  const holding = (): DocumentResolveClient => ({
+    async resolveArks(arks, opts) {
+      if (firstPass) {
+        firstPass = false
+        entered.open()
+        await held.opened
+      }
+      return inner.resolveArks(arks, opts)
+    },
+  })
+  const drain = resolvePendingForProject(project.id, { client: holding })
+  try {
+    await entered.opened
+    // The first pass has already snapshotted its due rows: only a rerun can see b.
+    await DocumentService.createStubs(project.id, [b])
+    await resolvePendingForProject(project.id, { client: factory })
+  } finally {
+    held.open()
+  }
+  await drain
+  assert.deepEqual(calls.map((c) => c.arks), [[a], [b]], "the rerun resolves the row added meanwhile")
+  assert.equal((await doc(project.id, b)).resolveStatus, DOCUMENT_RESOLVE_STATUS.RESOLVED)
 })
 
 test("a due-rows read that never answers is cut by the ceiling: the drain settles, nothing is written", async (t) => {
