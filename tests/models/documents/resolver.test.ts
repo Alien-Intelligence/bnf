@@ -302,15 +302,17 @@ async function settlement(work: Promise<unknown>): Promise<"settled" | "hung"> {
   }
 }
 
-test("the ceiling covers the whole drain: a rerun requested meanwhile does not restart the clock", async () => {
+test("the ceiling covers the whole drain: a rerun requested meanwhile does not restart the clock", async (t) => {
   const a = ARK(11)
   const project = await freshProject("resolver-ceiling-rerun-clock", [a])
-  // A real, short ceiling and a BnF call that asks for a rerun and then hangs
-  // until the drain is cut: a drain that restarted its clock on each rerun
-  // would keep issuing passes. Nothing here depends on where the 30 ms lands:
-  // the first pass is cut wherever the ceiling falls, and one pass at most
-  // ever reaches the BnF call. The stub stops a runaway drain after 3 passes
-  // through the caller's signal, so a regression fails the assert, not the run.
+  // The due-rows and cache reads are answered at once, so the first pass always
+  // reaches the BnF call whatever the host load or database latency; only the
+  // BnF call is slow. It asks for a rerun and then hangs until the drain is cut:
+  // a drain that restarted its clock on each rerun would issue more passes. The
+  // stub stops a runaway drain after 3 passes through the caller's signal, so a
+  // regression fails the assert, not the run.
+  t.mock.method(DocumentQueries, "dueResolveRows", async () => [{ ark: a, resolveAttempts: 0 }])
+  t.mock.method(BnfRecordService, "foundAmong", async () => new Map())
   const runaway = new AbortController()
   let passes = 0
   const slow = (signal: AbortSignal): DocumentResolveClient => ({
@@ -326,7 +328,7 @@ test("the ceiling covers the whole drain: a rerun requested meanwhile does not r
   })
   const drain = resolvePendingForProject(project.id, { client: slow, maxDrainMs: 30, signal: runaway.signal })
   assert.equal(await settlement(drain), "settled", "the drain outlived its ceiling")
-  assert.ok(passes <= 1, `a rerun restarted the clock: ${passes} passes reached the BnF call`)
+  assert.equal(passes, 1, `expected exactly one pass to reach the BnF call, got ${passes}`)
 })
 
 test("a due-rows read that never answers is cut by the ceiling: the drain settles, nothing is written", async (t) => {
