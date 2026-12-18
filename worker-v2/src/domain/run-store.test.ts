@@ -202,7 +202,7 @@ if (pool) {
   // The give-up backfill runs inside every migrate(), also the ones other test files
   // (running in parallel on the shared database) trigger: this test owns a database,
   // or those boots would flip its legacy row before the assertion that it is still unflagged.
-  test("postgres: a row given up before the column existed is reported abandoned after the schema applies; a user cancel stays pending", async () => {
+  test("postgres: a row given up before the column existed is reported abandoned by the next boot, schema unchanged; a user cancel stays pending", async () => {
     const name = `zz_legacy_${randomUUID().replaceAll("-", "").slice(0, 8)}`;
     const admin = pool as Pool;
     await admin.query(`CREATE DATABASE ${name}`);
@@ -223,6 +223,8 @@ if (pool) {
       await store.cancel(userCanceled.runId);
       assert.equal((await store.get(legacy.runId))!.terminalAbandoned, false, "before the schema re-applies");
 
+      // A worker of an older release gave the run up after this schema was applied (a rolling
+      // deploy): the next boot, with schema.sql unchanged, still marks it abandoned.
       await new PgDocState(own).migrate();
 
       assert.equal(terminalDeliveryOf((await store.get(legacy.runId))!), TERMINAL_DELIVERY.ABANDONED);
