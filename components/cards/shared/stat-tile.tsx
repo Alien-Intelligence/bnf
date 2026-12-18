@@ -11,6 +11,7 @@
 // a healthy headline figure, "warning" for a count the librarian should act on,
 // "plain" for a neutral denominator.
 
+import { useFormatter } from "next-intl"
 import { cn } from "@/lib/utils"
 
 type StatTileTone = "plain" | "brand" | "warning"
@@ -47,6 +48,7 @@ export function CardSharedStatTile({
   of,
   tone = "plain",
 }: CardSharedStatTileProps) {
+  const format = useFormatter()
   return (
     <div className={cn("rounded-md border px-3 py-2", TONE_BORDER[tone])}>
       <div className={cn("text-[10.5px]", TONE_TEXT[tone])}>{label}</div>
@@ -56,11 +58,11 @@ export function CardSharedStatTile({
           TONE_VALUE[tone],
         )}
       >
-        {value.toLocaleString("fr-FR")}
+        {format.number(value)}
         {of !== undefined && (
           <span className="text-[11px] text-muted-foreground">
             {" "}
-            / {of.toLocaleString("fr-FR")}
+            / {format.number(of)}
           </span>
         )}
       </div>

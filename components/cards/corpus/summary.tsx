@@ -6,7 +6,7 @@
 // (design/BnF Corpus Research.dc.html, summary tiles lines 289-296).
 // Client component: receives live corpus state after TanStack Query revalidates.
 
-import { useTranslations } from "next-intl"
+import { useFormatter, useTranslations } from "next-intl"
 import { CardSharedStat } from "@/components/cards/shared/stat"
 import type { CorpusSnapshot } from "@/models/corpus/schema"
 
@@ -33,6 +33,7 @@ function langCodes(lang: Record<string, number>): string[] {
 
 export function CardCorpusSummary({ corpus }: Props) {
   const t = useTranslations("corpus.summary")
+  const format = useFormatter()
 
   const range = periodRange(corpus.facets.period)
   const typeCount = Object.keys(corpus.facets.type).length
@@ -52,7 +53,7 @@ export function CardCorpusSummary({ corpus }: Props) {
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
       <CardSharedStat
         label={t("documents")}
-        value={corpus.total.toLocaleString("fr-FR")}
+        value={format.number(corpus.total)}
         sub={
           // A corpus that is not fully in the index says so before anything
           // else: the librarian searches this corpus and gets silence back for

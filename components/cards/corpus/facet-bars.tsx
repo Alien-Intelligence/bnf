@@ -9,6 +9,7 @@
 // Colors are data-driven (per type/lang/source), so the swatch/bar color and
 // the bar width are inline styles — they cannot be static Tailwind classes.
 
+import { useFormatter } from "next-intl"
 import { cn } from "@/lib/utils"
 
 interface Props {
@@ -29,6 +30,7 @@ export function CardCorpusFacetBars({
   getColor,
   swatchShape = "dot",
 }: Props) {
+  const format = useFormatter()
   const entries = Object.entries(facet).sort(([, a], [, b]) => b - a)
   if (entries.length === 0) return null
 
@@ -64,7 +66,7 @@ export function CardCorpusFacetBars({
                 {getLabel(code)}
               </span>
               <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                {count.toLocaleString("fr-FR")}
+                {format.number(count)}
               </span>
             </div>
             <span className="block h-1.5 overflow-hidden rounded-full bg-muted">
