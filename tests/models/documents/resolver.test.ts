@@ -28,6 +28,7 @@ import {
 } from "@/lib/documents/resolver"
 import { BnfMcpError, BnfMcpNotFoundError, BnfMcpRateLimitError } from "@/lib/mcp/errors"
 import { BnfRecordService } from "@/models/bnf-records/service"
+import { DocumentQueries } from "@/models/documents/queries"
 import { DocumentService } from "@/models/documents/service"
 import { DOCUMENT_CANONICAL_STATUS, DOCUMENT_RESOLVE_STATUS } from "@/models/documents/schema"
 import { createTestUser, createTestProject, deleteTestUser } from "@/lib/testing/fixtures"
@@ -59,6 +60,9 @@ const SYNTHETIC_ARKS: Readonly<Record<number, string>> = {
   26: "ark:/12148/bpt6k9400026",
   30: "ark:/12148/bpt6k9400030",
   31: "ark:/12148/bpt6k9400031",
+  40: "ark:/12148/bpt6k9400040",
+  41: "ark:/12148/bpt6k9400041",
+  42: "ark:/12148/bpt6k9400042",
 }
 
 const ARK = (slot: number): string => {
@@ -243,16 +247,29 @@ test("project B resolves an ARK project A holds with ZERO client calls, and carr
 
 // --- the drain's ceiling ----------------------------------------------------
 
-test("a drain stops at its wall-clock ceiling: the row stays pending, no attempt is spent", async () => {
-  const a = ARK(10)
-  const project = await freshProject("resolver-ceiling", [a])
+/**
+ * Drain a project whose BnF call hangs until the drain is cut. The cut is
+ * issued from inside the call, so it lands only after the database reads that
+ * precede it. A short real ceiling would race those reads on a loaded host:
+ * they are bounded by the ceiling too, by design. `onCall` runs first.
+ */
+async function drainCutInsideCall(projectId: string, onCall: () => void = () => {}): Promise<void> {
+  const cut = new AbortController()
   const hangs = (signal: AbortSignal): DocumentResolveClient => ({
     resolveArks: () =>
       new Promise((_, reject) => {
         signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+        onCall()
+        cut.abort()
       }),
   })
-  await resolvePendingForProject(project.id, { client: hangs, maxDrainMs: 20 })
+  await resolvePendingForProject(projectId, { client: hangs, signal: cut.signal })
+}
+
+test("a drain cut mid-call: the row stays pending, no attempt is spent, the cut is noted", async () => {
+  const a = ARK(10)
+  const project = await freshProject("resolver-ceiling", [a])
+  await drainCutInsideCall(project.id)
   const d = await doc(project.id, a)
   assert.equal(d.resolveAttempts, 0, "our own ceiling is not a BnF failure")
   assert.equal(d.resolveStatus, DOCUMENT_RESOLVE_STATUS.PENDING)
@@ -260,24 +277,178 @@ test("a drain stops at its wall-clock ceiling: the row stays pending, no attempt
   assert.match(d.resolveError ?? "", /délai/)
 })
 
-test("the ceiling covers the whole drain: a rerun requested meanwhile does not restart the clock", async () => {
+test("a rerun requested while the cut pass is in flight does not loop into a second pass", async () => {
   const a = ARK(11)
   const project = await freshProject("resolver-ceiling-rerun", [a])
+  let passes = 0
+  await drainCutInsideCall(project.id, () => {
+    passes++
+    // Ask for a rerun while the first pass is in flight.
+    void resolvePendingForProject(project.id)
+  })
+  assert.equal(passes, 1, "the aborted drain does not loop into a rerun")
+})
+
+/** How long a test waits for a drain that must settle by itself before it calls it hung. Far above any ceiling used here. */
+const SETTLE_WITHIN_MS = 5_000
+
+/** "settled" when `work` ends within SETTLE_WITHIN_MS, "hung" otherwise; never throws, never leaves a timer. */
+async function settlement(work: Promise<unknown>): Promise<"settled" | "hung"> {
+  let timer: NodeJS.Timeout | undefined
+  const hung = new Promise<"hung">((resolve) => {
+    timer = setTimeout(() => resolve("hung"), SETTLE_WITHIN_MS)
+  })
+  try {
+    return await Promise.race([work.then(() => "settled" as const, () => "settled" as const), hung])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+test("the ceiling covers the whole drain: a rerun requested meanwhile does not restart the clock", async (t) => {
+  const a = ARK(11)
+  const project = await freshProject("resolver-ceiling-rerun-clock", [a])
+  // The due-rows and cache reads are answered at once, so the first pass always
+  // reaches the BnF call whatever the host load or database latency; only the
+  // BnF call is slow. It asks for a rerun and then hangs until the drain is cut:
+  // a drain that restarted its clock on each rerun would issue more passes. The
+  // stub stops a runaway drain after 3 passes through the caller's signal, so a
+  // regression fails the assert, not the run.
+  t.mock.method(DocumentQueries, "dueResolveRows", async () => [{ ark: a, resolveAttempts: 0 }])
+  t.mock.method(BnfRecordService, "foundAmong", async () => new Map())
+  const runaway = new AbortController()
   let passes = 0
   const slow = (signal: AbortSignal): DocumentResolveClient => ({
     resolveArks: () => {
       passes++
+      if (passes >= 3) runaway.abort()
       return new Promise((_, reject) => {
+        if (signal.aborted) return reject(signal.reason)
         signal.addEventListener("abort", () => reject(signal.reason), { once: true })
-        // Ask for a rerun while the first pass is in flight.
         void resolvePendingForProject(project.id)
       })
     },
   })
+  const drain = resolvePendingForProject(project.id, { client: slow, maxDrainMs: 30, signal: runaway.signal })
+  assert.equal(await settlement(drain), "settled", "the drain outlived its ceiling")
+  assert.equal(passes, 1, `expected exactly one pass to reach the BnF call, got ${passes}`)
+})
+
+/** A promise whose resolution the test controls: a gate that holds a BnF call open without any sleep. */
+function gate(): { open: () => void; opened: Promise<void> } {
+  let open: () => void = () => {}
+  const opened = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  return { open, opened }
+}
+
+test("concurrent calls for one project merge into a single drain", async () => {
+  const a = ARK(40)
+  const project = await freshProject("resolver-single-drain", [a])
+  const held = gate()
+  const entered = gate()
+  const first = fake((ark) => ok(ark))
+  const holding = (): DocumentResolveClient => ({
+    async resolveArks(arks, opts) {
+      entered.open()
+      await held.opened
+      return first.factory().resolveArks(arks, opts)
+    },
+  })
+  const second = fake((ark) => ok(ark))
+  const drain = resolvePendingForProject(project.id, { client: holding })
+  try {
+    await entered.opened
+    // The first drain is parked inside its BnF call. A second call must hand
+    // its work to that drain and return: it never starts a drain of its own.
+    await resolvePendingForProject(project.id, { client: second.factory })
+    assert.deepEqual(second.calls, [], "a concurrent call started its own drain")
+  } finally {
+    held.open()
+  }
+  await drain
+  assert.equal(first.calls.length, 1, "the one drain resolves the row once")
+  assert.equal((await doc(project.id, a)).resolveStatus, DOCUMENT_RESOLVE_STATUS.RESOLVED)
+})
+
+test("rows added while a drain runs are picked up by that drain's rerun", async () => {
+  const a = ARK(41)
+  const b = ARK(42)
+  const project = await freshProject("resolver-rerun-picks-up", [a])
+  const held = gate()
+  const entered = gate()
+  const { factory, calls } = fake((ark) => ok(ark))
+  const inner = factory()
+  let firstPass = true
+  const holding = (): DocumentResolveClient => ({
+    async resolveArks(arks, opts) {
+      if (firstPass) {
+        firstPass = false
+        entered.open()
+        await held.opened
+      }
+      return inner.resolveArks(arks, opts)
+    },
+  })
+  const drain = resolvePendingForProject(project.id, { client: holding })
+  try {
+    await entered.opened
+    // The first pass has already snapshotted its due rows: only a rerun can see b.
+    await DocumentService.createStubs(project.id, [b])
+    await resolvePendingForProject(project.id, { client: factory })
+  } finally {
+    held.open()
+  }
+  await drain
+  assert.deepEqual(calls.map((c) => c.arks), [[a], [b]], "the rerun resolves the row added meanwhile")
+  assert.equal((await doc(project.id, b)).resolveStatus, DOCUMENT_RESOLVE_STATUS.RESOLVED)
+})
+
+test("a due-rows read that never answers is cut by the ceiling: the drain settles, nothing is written", async (t) => {
+  const a = ARK(12)
+  const project = await freshProject("resolver-ceiling-due-read", [a])
+  t.mock.method(DocumentQueries, "dueResolveRows", () => new Promise(() => {}))
+  const { factory, calls } = fake((ark) => ok(ark))
+  const drain = resolvePendingForProject(project.id, { client: factory, maxDrainMs: 30 })
+  assert.equal(await settlement(drain), "settled", "a hung due-rows read held the drain past its ceiling")
+  assert.equal(calls.length, 0)
+  const d = await doc(project.id, a)
+  assert.equal(d.resolveStatus, DOCUMENT_RESOLVE_STATUS.PENDING)
+  assert.equal(d.resolveAttempts, 0)
+})
+
+test("a cache read that never answers is cut by the ceiling: the drain settles, the row stays pending", async (t) => {
+  const a = ARK(13)
+  const project = await freshProject("resolver-ceiling-cache-read", [a])
+  t.mock.method(BnfRecordService, "foundAmong", () => new Promise(() => {}))
+  const { factory, calls } = fake((ark) => ok(ark))
+  const drain = resolvePendingForProject(project.id, { client: factory, maxDrainMs: 30 })
+  assert.equal(await settlement(drain), "settled", "a hung cache read held the drain past its ceiling")
+  assert.equal(calls.length, 0)
+  const d = await doc(project.id, a)
+  assert.equal(d.resolveStatus, DOCUMENT_RESOLVE_STATUS.PENDING)
+  assert.equal(d.resolveAttempts, 0)
+})
+
+test("a real wall-clock ceiling stops a hanging drain: the row stays pending, no attempt is spent", async () => {
+  const a = ARK(10)
+  const project = await freshProject("resolver-ceiling-timer", [a])
+  const hangs = (signal: AbortSignal): DocumentResolveClient => ({
+    resolveArks: () =>
+      new Promise((_, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+      }),
+  })
   const started = Date.now()
-  await resolvePendingForProject(project.id, { client: slow, maxDrainMs: 30 })
-  assert.equal(passes, 1, "the aborted drain does not loop into a rerun")
+  await resolvePendingForProject(project.id, { client: hangs, maxDrainMs: 20 })
   assert.ok(Date.now() - started < 5_000)
+  // Only what holds wherever the ceiling lands: before the BnF call is issued
+  // on a loaded host, or inside it.
+  const d = await doc(project.id, a)
+  assert.equal(d.resolveAttempts, 0)
+  assert.equal(d.resolveStatus, DOCUMENT_RESOLVE_STATUS.PENDING)
+  assert.equal(d.nextResolveAt, null)
 })
 
 test("a cache hit in a batch the ceiling cut short still resolves", async () => {
@@ -285,17 +456,12 @@ test("a cache hit in a batch the ceiling cut short still resolves", async () => 
   const miss = ARK(13)
   await BnfRecordService.upsertMany([ok(hit)])
   const project = await freshProject("resolver-ceiling-hit", [hit, miss])
-  const hangs = (signal: AbortSignal): DocumentResolveClient => ({
-    resolveArks: () =>
-      new Promise((_, reject) => {
-        signal.addEventListener("abort", () => reject(signal.reason), { once: true })
-      }),
-  })
-  await resolvePendingForProject(project.id, { client: hangs, maxDrainMs: 20 })
+  await drainCutInsideCall(project.id)
   assert.equal((await doc(project.id, hit)).resolveStatus, DOCUMENT_RESOLVE_STATUS.RESOLVED)
   const m = await doc(project.id, miss)
   assert.equal(m.resolveStatus, DOCUMENT_RESOLVE_STATUS.PENDING)
   assert.equal(m.resolveAttempts, 0)
+  assert.match(m.resolveError ?? "", /délai/)
 })
 
 // --- retry policy -----------------------------------------------------------
